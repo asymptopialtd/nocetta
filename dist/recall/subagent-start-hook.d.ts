@@ -39,4 +39,4 @@ export declare function pendingBrief(events: readonly RecallEvent[], session: st
  * from being shown the same rule twice. The claim is written even when
  * nothing injects, so the brief is never handed to a later sibling.
  */
-export declare function runSubagentStartHook(repoRoot: string, input: SubagentStartHookInput, now?: string): SubagentStartHookResult;
+export declare function runSubagentStartHook(repoRoot: string, input: SubagentStartHookInput, now?: string, dirs?: readonly string[]): SubagentStartHookResult;

@@ -198,7 +198,10 @@ The plugin wires all of this automatically (`hooks/hooks.json`). Standalone, add
   subagent's brief is caught one step earlier: `hook pre-tool-use` (matcher `Agent`) records
   which repo files the Agent call's prompt names — never the prompt text, and never a
   permission decision — and `hook subagent-start` claims that brief by agent type and pushes
-  the `delegate` rules for those files into the subagent before its first prompt. Dedup is per
+  the `delegate` rules for those files into the subagent before its first prompt. Read-only
+  subagents are skipped: the built-in `Explore` and `Plan`, and custom agents whose
+  `.claude/agents/*.md` frontmatter leaves no edit tool (`Edit`, `Write`, `MultiEdit`,
+  `NotebookEdit`); unknown types still get the rules. Dedup is per
   session **and agent** (a main-session injection never suppresses a subagent's), and the
   hooks go silent without a `session_id`. Set `NOCETTA_HOOK_DEBUG=1` to capture every hook's raw
   stdin to `.nocetta/hook-debug.jsonl` (git-ignored) when checking event payload shapes.

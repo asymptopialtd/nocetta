@@ -17,6 +17,7 @@ export { runPostToolUseHook, enclosingSymbolNames } from "./post-tool-use-hook.j
 export type { PostToolUseHookInput, PostToolUseHookResult, ToolEventHookOutput } from "./post-tool-use-hook.js";
 export { runSubagentStartHook, pendingBrief, BRIEF_TTL_MS } from "./subagent-start-hook.js";
 export { runPreToolUseHook, DEFAULT_AGENT_TYPE } from "./pre-tool-use-hook.js";
+export { isReadOnlyAgent, agentDirs } from "./agent-capabilities.js";
 export type { PreToolUseHookInput } from "./pre-tool-use-hook.js";
 export type { SubagentStartHookInput, SubagentStartHookResult } from "./subagent-start-hook.js";
 export { recallForEvent, injectionLine } from "./event-recall.js";

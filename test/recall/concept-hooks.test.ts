@@ -244,14 +244,21 @@ describe("SubagentStart hook (brief recorded by PreToolUse on Agent)", () => {
   const at = (ms: number) => new Date(Date.now() + ms).toISOString();
   const T0 = at(1000);
   const T1 = at(4000);
+  // Each spawn is its own Agent call: the first is toolu_1, the next toolu_2, ...
+  let calls = 0;
+  beforeEach(() => {
+    calls = 0;
+  });
   const spawn = (prompt: string, extra: Record<string, unknown> = {}, at = T0) =>
     runPreToolUseHook(
       root,
-      { session_id: "s1", cwd: root, tool_name: "Agent", tool_use_id: "toolu_1", tool_input: { prompt, subagent_type: "general-purpose", ...extra } },
+      { session_id: "s1", cwd: root, tool_name: "Agent", tool_use_id: `toolu_${++calls}`, tool_input: { prompt, subagent_type: "general-purpose", ...extra } },
       at,
     );
+  // Agent definitions are read from the fixture only, never the developer's ~/.claude/agents.
+  const dirs = () => [join(root, ".claude", "agents")];
   const start = (agent_id = "agent-1", agent_type = "general-purpose", at = T1) =>
-    runSubagentStartHook(root, { session_id: "s1", agent_id, agent_type, cwd: root }, at).output;
+    runSubagentStartHook(root, { session_id: "s1", agent_id, agent_type, cwd: root }, at, dirs()).output;
 
   it("injects a delegate-trigger rule for the files the Agent call's brief named, keyed to the subagent", () => {
     const rule = makeRule(makeConcept().id);
@@ -302,6 +309,27 @@ describe("SubagentStart hook (brief recorded by PreToolUse on Agent)", () => {
     spawn("edit test/a.test.ts");
     expect(start("agent-x", "Explore")).toBeNull();
     expect(start("agent-1", "general-purpose")).not.toBeNull();
+  });
+
+  it("a read-only subagent (Explore, Plan) gets no delegate rules, but still claims its brief", () => {
+    makeRule(makeConcept().id);
+    spawn("map how test/a.test.ts is structured", { subagent_type: "Explore" });
+    spawn("edit test/a.test.ts", {}, at(2000));
+    expect(start("agent-x", "Explore")).toBeNull();
+    expect(readRecallLog(root).filter((e) => e.kind === "claim").map((e) => e.agent)).toEqual(["agent-x"]);
+    expect(readRecallLog(root).filter((e) => e.kind === "inject")).toEqual([]);
+    expect(start("agent-1", "general-purpose")).not.toBeNull(); // the editor's own brief still delivers
+  });
+
+  it("a custom agent defined without edit tools is read-only; one with them is not", () => {
+    makeRule(makeConcept().id);
+    mkdirSync(join(root, ".claude", "agents"), { recursive: true });
+    writeFileSync(join(root, ".claude", "agents", "auditor.md"), "---\nname: auditor\ntools: Read, Grep, Bash(git:*)\n---\nAudit.\n");
+    writeFileSync(join(root, ".claude", "agents", "fixer.md"), "---\nname: fixer\ntools: [Read, Edit]\n---\nFix.\n");
+    spawn("audit test/a.test.ts", { subagent_type: "auditor" });
+    spawn("fix test/a.test.ts", { subagent_type: "fixer" }, at(2000));
+    expect(start("agent-a", "auditor")).toBeNull();
+    expect(start("agent-f", "fixer")).not.toBeNull();
   });
 
   it("an Agent call that names no subagent_type is matched as general-purpose", () => {

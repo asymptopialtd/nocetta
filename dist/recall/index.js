@@ -9,6 +9,7 @@ export { appendHookDebug, hookDebugPath } from "./log.js";
 export { runPostToolUseHook, enclosingSymbolNames } from "./post-tool-use-hook.js";
 export { runSubagentStartHook, pendingBrief, BRIEF_TTL_MS } from "./subagent-start-hook.js";
 export { runPreToolUseHook, DEFAULT_AGENT_TYPE } from "./pre-tool-use-hook.js";
+export { isReadOnlyAgent, agentDirs } from "./agent-capabilities.js";
 export { recallForEvent, injectionLine } from "./event-recall.js";
 export { selectStructuralRecall, MAX_INJECTIONS_PER_EVENT } from "./push-recall.js";
 export { priorInjectionsFor } from "./user-prompt-submit-hook.js";
