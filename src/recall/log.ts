@@ -18,7 +18,7 @@ const HOOK_DEBUG_BASENAME = "hook-debug.jsonl";
 /** Every file nocetta writes under `.nocetta/` that must stay per-machine. */
 const LOCAL_ONLY = [LOG_BASENAME, HOOK_DEBUG_BASENAME];
 
-export type RecallEventKind = "recall" | "ack" | "inject" | "compaction" | "touch";
+export type RecallEventKind = "recall" | "ack" | "inject" | "compaction" | "touch" | "brief" | "claim";
 
 export interface RecallEvent {
   /** ISO-8601 capture time. */
@@ -50,10 +50,20 @@ export interface RecallEvent {
    * Absent on every line written before subagent hooks existed, which is
    * exactly "main". */
   agent?: string;
-  /** `touch` only: repo-relative files an edit tool just changed — the
-   * evidence memory_remember reads to suggest which concept a new memory
-   * belongs to. `ids` is empty on a touch (it names files, not memories). */
+  /** `touch`: repo-relative files an edit tool just changed — the evidence
+   * memory_remember reads to suggest which concept a new memory belongs to,
+   * and the Stop hooks read to credit use. `brief`: the repo files an Agent
+   * call's prompt names. `ids` is empty on both (they name files, not
+   * memories). */
   paths?: string[];
+  /** `brief`/`claim` only: the Agent call's `tool_use_id`. A `brief` is
+   * recorded by the PreToolUse hook before the subagent exists; the
+   * SubagentStart hook writes a `claim` with the same id once a subagent
+   * takes it, so no sibling takes the same brief twice. */
+  brief?: string;
+  /** `brief` only: the subagent type the Agent call asked for — what the
+   * SubagentStart hook matches its `agent_type` against. */
+  agentType?: string;
 }
 
 function nocettaDir(repoRoot: string): string {
@@ -88,7 +98,10 @@ function ensureIgnored(dir: string): void {
  * carries no ids by design and is exactly the data point dedup-reset needs.
  */
 export function appendRecall(repoRoot: string, event: RecallEvent): void {
-  const idless = event.kind === "compaction" || (event.kind === "touch" && (event.paths?.length ?? 0) > 0);
+  const idless =
+    event.kind === "compaction" ||
+    ((event.kind === "touch" || event.kind === "brief") && (event.paths?.length ?? 0) > 0) ||
+    (event.kind === "claim" && event.brief !== undefined);
   if (event.ids.length === 0 && !idless) return;
   try {
     const dir = nocettaDir(repoRoot);
@@ -150,7 +163,9 @@ export function readRecallLog(repoRoot: string): RecallEvent[] {
         parsed.kind === "ack" ||
         parsed.kind === "inject" ||
         parsed.kind === "compaction" ||
-        parsed.kind === "touch";
+        parsed.kind === "touch" ||
+        parsed.kind === "brief" ||
+        parsed.kind === "claim";
       if (known && Array.isArray(parsed.ids)) events.push(parsed);
     } catch {
       // one corrupt line never sinks the rest of the log.

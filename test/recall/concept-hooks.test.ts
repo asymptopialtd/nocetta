@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { open } from "../../src/facade/open.js";
 import { readRecallLog } from "../../src/recall/log.js";
 import { enclosingSymbolNames, runPostToolUseHook } from "../../src/recall/post-tool-use-hook.js";
-import { briefOf, runSubagentStartHook } from "../../src/recall/subagent-start-hook.js";
+import { runPreToolUseHook } from "../../src/recall/pre-tool-use-hook.js";
+import { BRIEF_TTL_MS, runSubagentStartHook } from "../../src/recall/subagent-start-hook.js";
 
 /**
  * The tool-event hooks end to end against a real fixture repo and store (no
@@ -237,50 +238,104 @@ describe("enclosingSymbolNames", () => {
   });
 });
 
-describe("SubagentStart hook", () => {
-  it("injects a delegate-trigger rule for the files the brief names, keyed to the subagent", () => {
+describe("SubagentStart hook (brief recorded by PreToolUse on Agent)", () => {
+  // Hook times run after the memories' validFrom (written at real "now"), so
+  // the spawn is stamped a few seconds into the future, never the past.
+  const at = (ms: number) => new Date(Date.now() + ms).toISOString();
+  const T0 = at(1000);
+  const T1 = at(4000);
+  const spawn = (prompt: string, extra: Record<string, unknown> = {}, at = T0) =>
+    runPreToolUseHook(
+      root,
+      { session_id: "s1", cwd: root, tool_name: "Agent", tool_use_id: "toolu_1", tool_input: { prompt, subagent_type: "general-purpose", ...extra } },
+      at,
+    );
+  const start = (agent_id = "agent-1", agent_type = "general-purpose", at = T1) =>
+    runSubagentStartHook(root, { session_id: "s1", agent_id, agent_type, cwd: root }, at).output;
+
+  it("injects a delegate-trigger rule for the files the Agent call's brief named, keyed to the subagent", () => {
     const rule = makeRule(makeConcept().id);
-    const { output } = runSubagentStartHook(root, {
-      session_id: "s1",
-      agent_id: "agent-1",
-      agent_type: "general-purpose",
-      cwd: root,
-      prompt: "Please add a case to test/a.test.ts for the new flow.",
-    });
+    spawn("Please add a case to test/a.test.ts for the new flow.");
+    const output = start();
     expect(output!.hookSpecificOutput.hookEventName).toBe("SubagentStart");
     expect(output!.hookSpecificOutput.additionalContext).toContain(`id ${rule.id.slice(0, 8)}`);
     expect(output!.hookSpecificOutput.additionalContext).toContain("matched test/a.test.ts");
     expect(readRecallLog(root).find((e) => e.kind === "inject")).toMatchObject({ agent: "agent-1", source: "concept" });
   });
 
+  it("records only the files the brief names, never the prompt text", () => {
+    spawn("secret plan: touch test/a.test.ts");
+    const brief = readRecallLog(root).find((e) => e.kind === "brief")!;
+    expect(brief).toMatchObject({ session: "s1", brief: "toolu_1", agentType: "general-purpose", paths: ["test/a.test.ts"] });
+    expect(JSON.stringify(brief)).not.toContain("secret");
+  });
+
   it("the main session having seen the rule does not suppress it for the subagent (the bug being fixed)", () => {
     makeRule(makeConcept().id);
     expect(runPostToolUseHook(root, edit("test/a.test.ts")).output).not.toBeNull();
-    const sub = runSubagentStartHook(root, { session_id: "s1", agent_id: "agent-1", cwd: root, prompt: "edit test/a.test.ts" });
-    expect(sub.output).not.toBeNull();
-    // ...and a second start of the same agent id is deduped.
-    expect(runSubagentStartHook(root, { session_id: "s1", agent_id: "agent-1", cwd: root, prompt: "edit test/a.test.ts" }).output).toBeNull();
+    spawn("edit test/a.test.ts");
+    expect(start()).not.toBeNull();
+  });
+
+  it("a brief is claimed once: a resume or a sibling of the same type finds nothing", () => {
+    makeRule(makeConcept().id);
+    spawn("edit test/a.test.ts");
+    expect(start("agent-1")).not.toBeNull();
+    expect(start("agent-1")).toBeNull(); // resume
+    expect(start("agent-2")).toBeNull(); // sibling, no brief of its own
+  });
+
+  it("parallel spawns of one type are claimed in spawn order", () => {
+    const rule = makeRule(makeConcept().id);
+    spawn("look at src/billing.ts");
+    runPreToolUseHook(
+      root,
+      { session_id: "s1", cwd: root, tool_name: "Agent", tool_use_id: "toolu_2", tool_input: { prompt: "edit test/a.test.ts" } },
+      at(2000),
+    );
+    expect(start("agent-1")).toBeNull(); // took the billing brief — no concept there
+    expect(start("agent-2")!.hookSpecificOutput.additionalContext).toContain(rule.id.slice(0, 8));
+  });
+
+  it("matches on agent type: an Explore subagent never claims a general-purpose brief", () => {
+    makeRule(makeConcept().id);
+    spawn("edit test/a.test.ts");
+    expect(start("agent-x", "Explore")).toBeNull();
+    expect(start("agent-1", "general-purpose")).not.toBeNull();
+  });
+
+  it("an Agent call that names no subagent_type is matched as general-purpose", () => {
+    makeRule(makeConcept().id);
+    runPreToolUseHook(root, { session_id: "s1", cwd: root, tool_name: "Agent", tool_use_id: "toolu_3", tool_input: { prompt: "edit test/a.test.ts" } }, T0);
+    expect(start("agent-1", "general-purpose")).not.toBeNull();
+  });
+
+  it("a stale brief (its spawn never came) is not handed to a later subagent", () => {
+    makeRule(makeConcept().id);
+    spawn("edit test/a.test.ts");
+    const late = new Date(new Date(T0).getTime() + BRIEF_TTL_MS + 1000).toISOString();
+    expect(start("agent-1", "general-purpose", late)).toBeNull();
   });
 
   it("only memories whose triggers include delegate speak", () => {
     const concept = makeConcept();
     open(root).remember({ kind: "value", body: "Edit-only rule.", concepts: [concept.id], triggers: ["edit"] });
-    expect(runSubagentStartHook(root, { session_id: "s1", agent_id: "a", cwd: root, prompt: "see test/a.test.ts" }).output).toBeNull();
+    spawn("see test/a.test.ts");
+    expect(start()).toBeNull();
   });
 
-  it("is silent without a brief, without paths in it, or without a session", () => {
+  it("records nothing for non-Agent tools, a brief naming no files, or a call without session or tool_use_id", () => {
+    runPreToolUseHook(root, { session_id: "s1", cwd: root, tool_name: "Bash", tool_use_id: "t", tool_input: { prompt: "test/a.test.ts" } });
+    spawn("refactor the tests");
+    runPreToolUseHook(root, { cwd: root, tool_name: "Agent", tool_use_id: "t", tool_input: { prompt: "edit test/a.test.ts" } });
+    runPreToolUseHook(root, { session_id: "s1", cwd: root, tool_name: "Agent", tool_input: { prompt: "edit test/a.test.ts" } });
+    expect(readRecallLog(root).filter((e) => e.kind === "brief")).toEqual([]);
+  });
+
+  it("is silent without a session or an agent id", () => {
     makeRule(makeConcept().id);
-    expect(runSubagentStartHook(root, { session_id: "s1", agent_id: "a", cwd: root }).output).toBeNull();
-    expect(runSubagentStartHook(root, { session_id: "s1", agent_id: "a", cwd: root, prompt: "refactor the tests" }).output).toBeNull();
-    expect(runSubagentStartHook(root, { agent_id: "a", cwd: root, prompt: "edit test/a.test.ts" }).output).toBeNull();
-  });
-
-  it("reads the brief defensively from prompt, tool_input.prompt, or task", () => {
-    expect(briefOf({ prompt: "p" })).toBe("p");
-    expect(briefOf({ tool_input: { prompt: "t" } })).toBe("t");
-    expect(briefOf({ task: "k" })).toBe("k");
-    expect(briefOf({ prompt: "  ", task: "k" })).toBe("k");
-    expect(briefOf({ prompt: 5 as unknown as string })).toBeNull();
-    expect(briefOf({})).toBeNull();
+    spawn("edit test/a.test.ts");
+    expect(runSubagentStartHook(root, { agent_id: "a", agent_type: "general-purpose", cwd: root }, T1).output).toBeNull();
+    expect(runSubagentStartHook(root, { session_id: "s1", agent_type: "general-purpose", cwd: root }, T1).output).toBeNull();
   });
 });

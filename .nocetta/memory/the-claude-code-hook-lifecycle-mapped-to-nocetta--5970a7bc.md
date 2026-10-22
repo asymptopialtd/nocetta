@@ -6,8 +6,10 @@ anchors: []
 edges:
   - type: supersedes
     target: 9fd11ee6-76fa-445d-8a11-7b1a637c05bf
+  - type: superseded-by
+    target: 8ed4c7d2-e982-4b13-884b-3983ef723c0a
 validFrom: '2026-09-10T12:33:39.122Z'
-validTo: null
+validTo: '2026-10-22T21:06:10.355Z'
 txnTime: '2026-09-10T12:33:39.122Z'
 authority: invariant
 overrideReason: null

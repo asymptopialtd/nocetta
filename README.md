@@ -194,11 +194,17 @@ The plugin wires all of this automatically (`hooks/hooks.json`). Standalone, add
   intended behavior") is linked to a *concept* — an `entity` memory with recognizers (`path`
   globs, `symbol` name regexes, Bash `event` commands). After an edit or a Bash command,
   `hook post-tool-use` pushes up to two current memories for the concepts the event puts in
-  play (plus those anchored to the edited file); `hook subagent-start` does the same for the
-  files a subagent's brief names, so a rule reaches the subagent that needs it. Dedup is per
-  session **and agent** (a main-session injection never suppresses a subagent's), and both
+  play (plus those anchored to the edited file). SubagentStart carries no prompt, so a
+  subagent's brief is caught one step earlier: `hook pre-tool-use` (matcher `Agent`) records
+  which repo files the Agent call's prompt names — never the prompt text, and never a
+  permission decision — and `hook subagent-start` claims that brief by agent type and pushes
+  the `delegate` rules for those files into the subagent before its first prompt. Dedup is per
+  session **and agent** (a main-session injection never suppresses a subagent's), and the
   hooks go silent without a `session_id`. Set `NOCETTA_HOOK_DEBUG=1` to capture every hook's raw
   stdin to `.nocetta/hook-debug.jsonl` (git-ignored) when checking event payload shapes.
+- **Citation (`Stop`, `SubagentStop`).** Neither event lists the turn's tool calls, so the
+  stop hook reads the `touch` events `post-tool-use` logged for that context: a memory a
+  search surfaced, whose anchored file the same context then edited, earns one `ack`.
 - **`NOCETTA_PUSH_OFF=1`** disables every pushing hook (fail-open no-op), keeping the
   citation-only Stop hook.
 

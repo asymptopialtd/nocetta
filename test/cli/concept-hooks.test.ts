@@ -97,17 +97,22 @@ describe("nocetta hook post-tool-use", () => {
   });
 });
 
-describe("nocetta hook subagent-start", () => {
-  it("prints SubagentStart additionalContext for the files the brief names", () => {
+describe("nocetta hook pre-tool-use + subagent-start", () => {
+  it("records the Agent call's brief silently, then SubagentStart injects for the files it named", () => {
     if (!existsSync(distCli)) return;
-    const stdin = JSON.stringify({
-      session_id: "s1",
-      cwd: root,
-      hook_event_name: "SubagentStart",
-      agent_id: "agent-1",
-      agent_type: "general-purpose",
-      prompt: "Add coverage in test/a.test.ts",
-    });
+    const pre = run(
+      "pre-tool-use",
+      JSON.stringify({
+        session_id: "s1",
+        cwd: root,
+        hook_event_name: "PreToolUse",
+        tool_name: "Agent",
+        tool_use_id: "toolu_1",
+        tool_input: { prompt: "Add coverage in test/a.test.ts", description: "add coverage", subagent_type: "general-purpose" },
+      }),
+    );
+    expect(pre).toEqual({ code: 0, out: "" }); // never a permission decision or context
+    const stdin = JSON.stringify({ session_id: "s1", cwd: root, hook_event_name: "SubagentStart", agent_id: "agent-1", agent_type: "general-purpose" });
     const { code, out } = run("subagent-start", stdin);
     expect(code).toBe(0);
     expect(JSON.parse(out).hookSpecificOutput).toMatchObject({ hookEventName: "SubagentStart" });
@@ -139,7 +144,7 @@ describe("hook CLI", () => {
     if (!existsSync(distCli)) return;
     const { code, out } = run("nonsense", "{}");
     expect(code).toBe(1);
-    expect(out).toContain("supported: stop, user-prompt-submit, pre-compact, post-tool-use, subagent-start");
+    expect(out).toContain("supported: stop, user-prompt-submit, pre-compact, post-tool-use, pre-tool-use, subagent-start");
   });
 });
 
@@ -167,7 +172,9 @@ describe("hooks/hooks.json wiring", () => {
     expect(commandOf("PostToolUse")).toMatch(/cli\.js" hook post-tool-use$/);
   });
 
-  it("SubagentStart pushes; SubagentStop reuses the stop hook", () => {
+  it("PreToolUse records Agent briefs; SubagentStart pushes; SubagentStop reuses the stop hook", () => {
+    expect(hooks.PreToolUse![0]!.matcher).toBe("Agent");
+    expect(commandOf("PreToolUse")).toMatch(/hook pre-tool-use$/);
     expect(commandOf("SubagentStart")).toMatch(/hook subagent-start$/);
     expect(commandOf("SubagentStop")).toMatch(/hook stop$/);
   });

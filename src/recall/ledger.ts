@@ -35,7 +35,10 @@ function tally(events: readonly RecallEvent[]): { surfaced: Map<string, number>;
   const surfaced = new Map<string, number>();
   const cited = new Map<string, number>();
   for (const event of events) {
-    const target = event.kind === "recall" ? surfaced : cited;
+    // A push (inject) surfaces a memory exactly as a search does; only an ack
+    // is evidence of use. Every other kind is a marker, not a value event.
+    const target = event.kind === "recall" || event.kind === "inject" ? surfaced : event.kind === "ack" ? cited : null;
+    if (target === null) continue;
     for (const id of event.ids) target.set(id, (target.get(id) ?? 0) + 1);
   }
   return { surfaced, cited };

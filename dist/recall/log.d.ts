@@ -1,4 +1,4 @@
-export type RecallEventKind = "recall" | "ack" | "inject" | "compaction" | "touch";
+export type RecallEventKind = "recall" | "ack" | "inject" | "compaction" | "touch" | "brief" | "claim";
 export interface RecallEvent {
     /** ISO-8601 capture time. */
     t: string;
@@ -29,10 +29,20 @@ export interface RecallEvent {
      * Absent on every line written before subagent hooks existed, which is
      * exactly "main". */
     agent?: string;
-    /** `touch` only: repo-relative files an edit tool just changed — the
-     * evidence memory_remember reads to suggest which concept a new memory
-     * belongs to. `ids` is empty on a touch (it names files, not memories). */
+    /** `touch`: repo-relative files an edit tool just changed — the evidence
+     * memory_remember reads to suggest which concept a new memory belongs to,
+     * and the Stop hooks read to credit use. `brief`: the repo files an Agent
+     * call's prompt names. `ids` is empty on both (they name files, not
+     * memories). */
     paths?: string[];
+    /** `brief`/`claim` only: the Agent call's `tool_use_id`. A `brief` is
+     * recorded by the PreToolUse hook before the subagent exists; the
+     * SubagentStart hook writes a `claim` with the same id once a subagent
+     * takes it, so no sibling takes the same brief twice. */
+    brief?: string;
+    /** `brief` only: the subagent type the Agent call asked for — what the
+     * SubagentStart hook matches its `agent_type` against. */
+    agentType?: string;
 }
 export declare function recallLogPath(repoRoot: string): string;
 /**

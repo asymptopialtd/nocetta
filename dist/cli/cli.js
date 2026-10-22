@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { readFileSync, realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { open } from "../facade/open.js";
-import { appendHookDebug, buildLedger, classify, readRecallLog, runPostToolUseHook, runPreCompactHook, runStopHook, runSubagentStartHook, runUserPromptSubmitHook, } from "../recall/index.js";
+import { appendHookDebug, buildLedger, classify, readRecallLog, runPostToolUseHook, runPreCompactHook, runPreToolUseHook, runStopHook, runSubagentStartHook, runUserPromptSubmitHook, } from "../recall/index.js";
 import { filenameFor } from "../store/store.js";
 import { isCurrent } from "../store/index-file.js";
 export const USAGE = `nocetta — anchored, bitemporal memory (the human/CI surface)
@@ -14,14 +14,15 @@ usage:
   nocetta worklist [--root <dir>]            the same report; reports, never gates (always exit 0)
   nocetta ls [--root <dir>] [--kind <kind>]  one line per node: id8, kind, authority, first 60 chars of body
   nocetta ledger [--root <dir>]              value ledger from the local recall log: working / redundant / dormant / prunable
-  nocetta hook stop [--root <dir>]           Claude Code Stop hook: credit memories whose file this turn edited (reads hook JSON on stdin)
+  nocetta hook stop [--root <dir>]           Claude Code Stop/SubagentStop hook: credit searched memories whose file this context then edited
   nocetta hook user-prompt-submit [--root]   Claude Code UserPromptSubmit hook: push at most one strong, current memory as dismissible
                                               context (reads hook JSON on stdin; NOCETTA_PUSH_FLOOR / NOCETTA_PUSH_OFF tune it — see README)
   nocetta hook pre-compact [--root]          Claude Code PreCompact hook: mark the compaction so push-recall's per-session dedup resets
                                               (a memory ignored before a compaction may resurface after — reads hook JSON on stdin)
   nocetta hook post-tool-use [--root]        Claude Code PostToolUse hook (Edit/Write/MultiEdit/NotebookEdit/Bash): push at most two current
                                               memories for the concepts the edit or command puts in play (also fires inside subagents)
-  nocetta hook subagent-start [--root]       Claude Code SubagentStart hook: push concept-linked memories for the files the subagent's brief names
+  nocetta hook pre-tool-use [--root]         Claude Code PreToolUse hook (Agent only): record which files the subagent's brief names — injects nothing
+  nocetta hook subagent-start [--root]       Claude Code SubagentStart hook: push concept-linked memories for the files the subagent's brief named
                                               (NOCETTA_HOOK_DEBUG=1 captures every hook's raw stdin to .nocetta/hook-debug.jsonl)
 
 --strict makes check exit 1 when anything needs attention (dirty, conflicts,
@@ -254,8 +255,9 @@ function renderLedger(ledger, eventCount) {
 }
 /**
  * The hook door: a Claude Code hook calls `nocetta hook <event>` and hands the
- * event JSON on stdin. stop and pre-compact are side-effects on the recall log
- * (citation/marker only — a hook that fires every turn adds no noise); the
+ * event JSON on stdin. stop, pre-compact and pre-tool-use are side-effects on
+ * the recall log (citation, marker, brief — a hook that fires every turn adds
+ * no noise); the
  * pushing hooks (user-prompt-submit, post-tool-use, subagent-start) print an
  * `additionalContext` payload only when something clears the bar. Bad or
  * absent stdin degrades to a no-op rather than an error, and so does any throw
@@ -271,14 +273,21 @@ function hookCommand(root, sub) {
     if (/^(1|on|true)$/i.test(process.env.NOCETTA_HOOK_DEBUG ?? ""))
         appendHookDebug(root, sub, raw);
     const input = parseHookInput(raw);
-    if (sub === "stop") {
-        runStopHook(root, input);
-        return { code: 0, out: "" };
-    }
-    if (sub === "pre-compact") {
-        // Side-effect only (PreCompact can't inject): drop a marker that resets
-        // this context's push-recall dedup window. Empty stdout, same as Stop.
-        runPreCompactHook(root, input);
+    if (sub === "stop" || sub === "pre-compact" || sub === "pre-tool-use") {
+        // Side-effect only, empty stdout. pre-compact drops a marker that resets
+        // this context's push-recall dedup window; pre-tool-use records an Agent
+        // call's brief for SubagentStart to claim.
+        try {
+            if (sub === "stop")
+                runStopHook(root, input);
+            else if (sub === "pre-compact")
+                runPreCompactHook(root, input);
+            else
+                runPreToolUseHook(root, input);
+        }
+        catch {
+            // fail-open, same as the pushing hooks below
+        }
         return { code: 0, out: "" };
     }
     // The pushing hooks print JSON only when they actually inject (rule:
@@ -297,7 +306,7 @@ function hookCommand(root, sub) {
     }
     return { code: 0, out: output ? JSON.stringify(output) : "" };
 }
-const HOOKS = ["stop", "user-prompt-submit", "pre-compact", "post-tool-use", "subagent-start"];
+const HOOKS = ["stop", "user-prompt-submit", "pre-compact", "post-tool-use", "pre-tool-use", "subagent-start"];
 /** All of stdin as text; empty when nothing is piped (or stdin is closed). */
 function readStdin() {
     try {

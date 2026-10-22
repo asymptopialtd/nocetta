@@ -46,7 +46,9 @@ function ensureIgnored(dir) {
  * carries no ids by design and is exactly the data point dedup-reset needs.
  */
 export function appendRecall(repoRoot, event) {
-    const idless = event.kind === "compaction" || (event.kind === "touch" && (event.paths?.length ?? 0) > 0);
+    const idless = event.kind === "compaction" ||
+        ((event.kind === "touch" || event.kind === "brief") && (event.paths?.length ?? 0) > 0) ||
+        (event.kind === "claim" && event.brief !== undefined);
     if (event.ids.length === 0 && !idless)
         return;
     try {
@@ -110,7 +112,9 @@ export function readRecallLog(repoRoot) {
                 parsed.kind === "ack" ||
                 parsed.kind === "inject" ||
                 parsed.kind === "compaction" ||
-                parsed.kind === "touch";
+                parsed.kind === "touch" ||
+                parsed.kind === "brief" ||
+                parsed.kind === "claim";
             if (known && Array.isArray(parsed.ids))
                 events.push(parsed);
         }

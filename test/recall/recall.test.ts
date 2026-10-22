@@ -137,6 +137,18 @@ describe("buildLedger", () => {
     expect(ledger.redundant[0]).toMatchObject({ surfaced: 1, cited: 0 });
     expect(ledger.dormant[0]).toMatchObject({ surfaced: 0, cited: 0 });
   });
+
+  it("counts a push inject as surfaced, never as cited, and ignores marker events", () => {
+    const withPush: RecallEvent[] = [
+      ...events,
+      { t: "t4", kind: "inject", ids: ["d1"], session: "s1", source: "concept" },
+      { t: "t5", kind: "touch", ids: [], paths: ["src/x.ts"], session: "s1" },
+      { t: "t6", kind: "compaction", ids: [], session: "s1" },
+    ];
+    const ledger = buildLedger(nodes, withPush, (n) => klass[n.id]!);
+    // d1 was pushed once: it moves from dormant to working, with no citation
+    expect(ledger.working.find((e) => e.id === "d1")).toMatchObject({ surfaced: 1, cited: 0 });
+  });
 });
 
 describe("runStopHook", () => {
@@ -160,29 +172,56 @@ describe("runStopHook", () => {
     rmSync(repoRoot, { recursive: true, force: true });
   });
 
-  const editCall = (path: string) => ({ tool_name: "Edit", tool_input: { file_path: join(repoRoot, path) } });
+  const touch = (t: string, path: string, agent?: string) =>
+    appendRecall(repoRoot, { t, kind: "touch", ids: [], paths: [path], session: "s1", ...(agent ? { agent } : {}) });
 
-  it("acks a surfaced memory whose anchored file was edited this turn", () => {
-    appendRecall(repoRoot, { t: "t", kind: "recall", ids: [fooId] });
-    const res = runStopHook(repoRoot, { cwd: repoRoot, turn_tool_calls: [editCall(FOO)] });
+  it("acks a searched memory whose anchored file this context then edited", () => {
+    appendRecall(repoRoot, { t: "2026-01-01T00:00:01Z", kind: "recall", ids: [fooId] });
+    touch("2026-01-01T00:00:02Z", FOO);
+    const res = runStopHook(repoRoot, { session_id: "s1" });
     expect(res.acked).toEqual([fooId]);
-    const cited = readRecallLog(repoRoot).filter((e) => e.kind === "ack").flatMap((e) => e.ids);
-    expect(cited).toContain(fooId);
+    const ack = readRecallLog(repoRoot).find((e) => e.kind === "ack");
+    expect(ack).toMatchObject({ ids: [fooId], session: "s1" });
+  });
+
+  it("credits one surfacing once: a second Stop with no new search acks nothing", () => {
+    appendRecall(repoRoot, { t: "2026-01-01T00:00:01Z", kind: "recall", ids: [fooId] });
+    touch("2026-01-01T00:00:02Z", FOO);
+    expect(runStopHook(repoRoot, { session_id: "s1" }).acked).toEqual([fooId]);
+    touch("2099-01-01T00:00:00Z", FOO);
+    expect(runStopHook(repoRoot, { session_id: "s1" }).acked).toEqual([]);
+  });
+
+  it("credits nothing when the edit came before the search surfaced it", () => {
+    touch("2026-01-01T00:00:01Z", FOO);
+    appendRecall(repoRoot, { t: "2026-01-01T00:00:02Z", kind: "recall", ids: [fooId] });
+    expect(runStopHook(repoRoot, { session_id: "s1" }).acked).toEqual([]);
   });
 
   it("credits nothing when the edited file has no surfaced memory", () => {
-    appendRecall(repoRoot, { t: "t", kind: "recall", ids: [fooId] });
-    writeFileSync(join(repoRoot, "src", "other.ts"), "export const x = 1;\n", "utf8");
-    expect(runStopHook(repoRoot, { cwd: repoRoot, turn_tool_calls: [editCall("src/other.ts")] }).acked).toEqual([]);
+    appendRecall(repoRoot, { t: "2026-01-01T00:00:01Z", kind: "recall", ids: [fooId] });
+    touch("2026-01-01T00:00:02Z", "src/other.ts");
+    expect(runStopHook(repoRoot, { session_id: "s1" }).acked).toEqual([]);
   });
 
-  it("credits nothing when the memory was never surfaced", () => {
-    // no recall event logged — editing the file alone is not evidence of use
-    expect(runStopHook(repoRoot, { cwd: repoRoot, turn_tool_calls: [editCall(FOO)] }).acked).toEqual([]);
+  it("credits nothing when the memory was never searched — a push inject is not surfacing here", () => {
+    // the tool-event hooks inject because of the touch; crediting it back would be circular
+    appendRecall(repoRoot, { t: "2026-01-01T00:00:01Z", kind: "inject", ids: [fooId], session: "s1", source: "anchor" });
+    touch("2026-01-01T00:00:02Z", FOO);
+    expect(runStopHook(repoRoot, { session_id: "s1" }).acked).toEqual([]);
   });
 
-  it("no-ops on a turn that edited nothing", () => {
-    appendRecall(repoRoot, { t: "t", kind: "recall", ids: [fooId] });
-    expect(runStopHook(repoRoot, { cwd: repoRoot, turn_tool_calls: [] }).acked).toEqual([]);
+  it("reads only this context's touches: SubagentStop credits the subagent's edits, not main's", () => {
+    appendRecall(repoRoot, { t: "2026-01-01T00:00:01Z", kind: "recall", ids: [fooId] });
+    touch("2026-01-01T00:00:02Z", FOO, "agent-1");
+    expect(runStopHook(repoRoot, { session_id: "s1" }).acked).toEqual([]); // main touched nothing
+    expect(runStopHook(repoRoot, { session_id: "s1", agent_id: "agent-1" }).acked).toEqual([fooId]);
+  });
+
+  it("no-ops without a session or without any touch", () => {
+    appendRecall(repoRoot, { t: "2026-01-01T00:00:01Z", kind: "recall", ids: [fooId] });
+    expect(runStopHook(repoRoot, { session_id: "s1" }).acked).toEqual([]);
+    touch("2026-01-01T00:00:02Z", FOO);
+    expect(runStopHook(repoRoot, {}).acked).toEqual([]);
   });
 });
