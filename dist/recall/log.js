@@ -12,6 +12,10 @@ import { join } from "node:path";
  */
 const NOCETTA_DIRNAME = ".nocetta";
 const LOG_BASENAME = "recall-log.jsonl";
+/** Opt-in raw hook-input capture (NOCETTA_HOOK_DEBUG=1) — local, never committed. */
+const HOOK_DEBUG_BASENAME = "hook-debug.jsonl";
+/** Every file nocetta writes under `.nocetta/` that must stay per-machine. */
+const LOCAL_ONLY = [LOG_BASENAME, HOOK_DEBUG_BASENAME];
 function nocettaDir(repoRoot) {
     return join(repoRoot, NOCETTA_DIRNAME);
 }
@@ -27,10 +31,12 @@ export function recallLogPath(repoRoot) {
 function ensureIgnored(dir) {
     const gitignore = join(dir, ".gitignore");
     const current = existsSync(gitignore) ? readFileSync(gitignore, "utf8") : "";
-    if (current.split("\n").some((line) => line.trim() === LOG_BASENAME))
+    const present = new Set(current.split("\n").map((line) => line.trim()));
+    const missing = LOCAL_ONLY.filter((name) => !present.has(name));
+    if (missing.length === 0)
         return;
     const prefix = current.length > 0 && !current.endsWith("\n") ? `${current}\n` : current;
-    writeFileSync(gitignore, `${prefix}${LOG_BASENAME}\n`);
+    writeFileSync(gitignore, `${prefix}${missing.join("\n")}\n`);
 }
 /**
  * Append one event. Best-effort by contract: recall telemetry must never break
@@ -40,7 +46,8 @@ function ensureIgnored(dir) {
  * carries no ids by design and is exactly the data point dedup-reset needs.
  */
 export function appendRecall(repoRoot, event) {
-    if (event.ids.length === 0 && event.kind !== "compaction")
+    const idless = event.kind === "compaction" || (event.kind === "touch" && (event.paths?.length ?? 0) > 0);
+    if (event.ids.length === 0 && !idless)
         return;
     try {
         const dir = nocettaDir(repoRoot);
@@ -50,6 +57,35 @@ export function appendRecall(repoRoot, event) {
     }
     catch {
         // telemetry is advisory; a write failure is never the agent's problem.
+    }
+}
+export function hookDebugPath(repoRoot) {
+    return join(nocettaDir(repoRoot), HOOK_DEBUG_BASENAME);
+}
+/**
+ * Opt-in capture of a hook's raw stdin (NOCETTA_HOOK_DEBUG=1), one JSON line
+ * per invocation: `{t, hook, input}`, where `input` is the parsed payload (or
+ * the raw text when it does not parse). It exists because the exact stdin
+ * schema of some hook events is not verified — a few days of captures settle
+ * it. Best-effort like the log, and covered by the same nocetta-owned
+ * `.nocetta/.gitignore` so a capture can never be committed.
+ */
+export function appendHookDebug(repoRoot, hook, rawInput) {
+    try {
+        let input = rawInput;
+        try {
+            input = JSON.parse(rawInput);
+        }
+        catch {
+            // keep the raw text: a malformed payload is itself the finding
+        }
+        const dir = nocettaDir(repoRoot);
+        mkdirSync(dir, { recursive: true });
+        ensureIgnored(dir);
+        appendFileSync(hookDebugPath(repoRoot), `${JSON.stringify({ t: new Date().toISOString(), hook, input })}\n`);
+    }
+    catch {
+        // debug capture is advisory; never the agent's problem.
     }
 }
 /**
@@ -70,7 +106,11 @@ export function readRecallLog(repoRoot) {
             continue;
         try {
             const parsed = JSON.parse(line);
-            const known = parsed.kind === "recall" || parsed.kind === "ack" || parsed.kind === "inject" || parsed.kind === "compaction";
+            const known = parsed.kind === "recall" ||
+                parsed.kind === "ack" ||
+                parsed.kind === "inject" ||
+                parsed.kind === "compaction" ||
+                parsed.kind === "touch";
             if (known && Array.isArray(parsed.ids))
                 events.push(parsed);
         }

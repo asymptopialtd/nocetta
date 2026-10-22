@@ -190,8 +190,17 @@ The plugin wires all of this automatically (`hooks/hooks.json`). Standalone, add
   injected-and-ignored can re-fire only on a materially stronger score). A prompt that names
   an anchored file bypasses the floor (once per session), and compaction resets the dedup
   window.
-- **`NOCETTA_PUSH_OFF=1`** disables push-recall (fail-open no-op), keeping the citation-only
-  Stop hook.
+- **Concept recall (`PostToolUse`, `SubagentStart`).** A rule with no anchor ("tests pin
+  intended behavior") is linked to a *concept* — an `entity` memory with recognizers (`path`
+  globs, `symbol` name regexes, Bash `event` commands). After an edit or a Bash command,
+  `hook post-tool-use` pushes up to two current memories for the concepts the event puts in
+  play (plus those anchored to the edited file); `hook subagent-start` does the same for the
+  files a subagent's brief names, so a rule reaches the subagent that needs it. Dedup is per
+  session **and agent** (a main-session injection never suppresses a subagent's), and both
+  hooks go silent without a `session_id`. Set `NOCETTA_HOOK_DEBUG=1` to capture every hook's raw
+  stdin to `.nocetta/hook-debug.jsonl` (git-ignored) when checking event payload shapes.
+- **`NOCETTA_PUSH_OFF=1`** disables every pushing hook (fail-open no-op), keeping the
+  citation-only Stop hook.
 
 ### CI
 

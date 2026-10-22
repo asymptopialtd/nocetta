@@ -17,6 +17,14 @@ const EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit"]);
  * no next search to acknowledge it). Citation-only by design: it records, it
  * never injects a nudge — so a Stop hook that fires every turn adds no noise to
  * the agent's context.
+ *
+ * TODO(subagents): also wired to SubagentStop (same payload shape, extra
+ * agent_id/agent_type ignored here), but the documented Stop/SubagentStop
+ * payloads carry no `turn_tool_calls` — only `last_assistant_message` and
+ * transcript paths — so until a source of "files this agent edited" exists
+ * this credits nothing for either event. The PostToolUse hook's `touch`
+ * events (session + agent + paths) are the natural replacement source: credit
+ * an agent's injected memories anchored to files that agent touched.
  */
 export function runStopHook(repoRoot, input) {
     const editedFiles = editedFilesOf(input, repoRoot);

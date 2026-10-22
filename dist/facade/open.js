@@ -5,6 +5,8 @@ import { remember } from "../capture/remember.js";
 import { check } from "../drift/check.js";
 import { contextTriggered, searchMemory } from "../retrieval/search.js";
 import { reAnchor } from "../repair/re-anchor.js";
+import { diskReader, isFileBased, listRepoFiles, matchesAnyFile } from "../concepts/repo-files.js";
+import { link } from "../repair/link.js";
 import { retire } from "../repair/retire.js";
 import { findConflicts } from "../supersede/conflicts.js";
 import { findDuplicates } from "../supersede/duplicates.js";
@@ -36,6 +38,29 @@ export function loadRepoState(repoRoot, nodes) {
         }
     }
     return state;
+}
+/**
+ * Recognizer drift: live concepts whose file-based recognizers match no file
+ * in the repo now. The repo listing is paid only when such a concept exists,
+ * so a store without concepts adds nothing to the worklist's cost. Event-only
+ * concepts have no file universe and are never drift.
+ */
+function recognizerDrift(repoRoot, live, locator) {
+    const concepts = live.filter((n) => n.kind === "entity" && n.recognizers?.some(isFileBased));
+    if (concepts.length === 0)
+        return [];
+    const files = listRepoFiles(repoRoot);
+    const read = diskReader(repoRoot);
+    return concepts
+        .filter((n) => !matchesAnyFile(n.recognizers, files, read, locator))
+        .map((node) => ({
+        node,
+        reason: `recognizers match no files: ${node
+            .recognizers.filter(isFileBased)
+            .map((r) => (r.type === "path" ? `path "${r.pattern}"` : r.type === "symbol" ? `symbol /${r.name}/` : ""))
+            .join(", ")}`,
+    }))
+        .sort((a, b) => a.node.id.localeCompare(b.node.id));
 }
 /** The tip lands first: if the never-leak gate refuses it, the old fact
  * stands untouched — a supersession never tears (same write order as
@@ -126,6 +151,7 @@ export function open(repoRoot, opts = {}) {
                     .sort((a, b) => a.node.id.localeCompare(b.node.id)),
                 conflicts: findConflicts(live),
                 duplicates: findDuplicates(live),
+                recognizerDrift: recognizerDrift(repoRoot, live, locator),
             };
         },
         reAnchor(nodeId, req) {
@@ -139,6 +165,12 @@ export function open(repoRoot, opts = {}) {
             reload();
             regenerateIndex();
             return retired;
+        },
+        link(nodeId, conceptRef, triggers) {
+            const linked = link(memoryDir, cache, nodeId, conceptRef, { triggers });
+            reload();
+            regenerateIndex();
+            return linked;
         },
         asOf(atTxnTime) {
             return asOf(cache, atTxnTime);

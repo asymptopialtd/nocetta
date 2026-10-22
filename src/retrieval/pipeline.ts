@@ -1,7 +1,8 @@
 import type { SymbolLocator } from "../anchor/locator.js";
 import { check } from "../drift/check.js";
 import type { RepoState } from "../drift/repo-state.js";
-import type { MemoryNode } from "../store/types.js";
+import { DEFAULT_TRIGGERS } from "../store/types.js";
+import type { MemoryNode, Trigger } from "../store/types.js";
 import type { Candidate, RankedCandidate } from "./types.js";
 
 /** Stage 1: candidate-gen via the anchor reverse-index — any node with at
@@ -17,7 +18,37 @@ export function candidatesFromFiles(nodes: MemoryNode[], filesInPlay: readonly s
   return candidates;
 }
 
-function walkToTip(node: MemoryNode, byId: ReadonlyMap<string, MemoryNode>): MemoryNode {
+/** Stage 1b: candidate-gen via concepts — any live memory tip linking a
+ * concept that is in play, whose triggers admit this moment. `conceptsInPlay`
+ * are tip ids; each memory's own `concepts` are walked to their tips too (a
+ * concept superseded since the link was written still routes to its
+ * successor). Superseded memories are skipped here, not merely resolved
+ * later: a tip written by remember(supersedes) may not link the concept, and
+ * the old node's link must not resurrect it. */
+export function candidatesFromConcepts(
+  nodes: MemoryNode[],
+  conceptsInPlay: readonly string[],
+  trigger?: Trigger,
+): Candidate[] {
+  if (conceptsInPlay.length === 0) return [];
+  const inPlay = new Set(conceptsInPlay);
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const candidates: Candidate[] = [];
+  for (const node of nodes) {
+    if (!node.concepts || node.concepts.length === 0 || node.edges.some((e) => e.type === "superseded-by")) continue;
+    if (trigger !== undefined && !(node.triggers ?? DEFAULT_TRIGGERS).includes(trigger)) continue;
+    const matchedConcepts = new Set<string>();
+    for (const ref of node.concepts) {
+      const target = byId.get(ref);
+      const tipId = target ? walkToTip(target, byId).id : ref;
+      if (inPlay.has(tipId)) matchedConcepts.add(tipId);
+    }
+    if (matchedConcepts.size > 0) candidates.push({ node, matchedFiles: new Set(), matchedConcepts });
+  }
+  return candidates;
+}
+
+export function walkToTip(node: MemoryNode, byId: ReadonlyMap<string, MemoryNode>): MemoryNode {
   let current = node;
   const seen = new Set<string>();
   for (;;) {
@@ -43,11 +74,21 @@ export function resolveToTip(candidates: Candidate[], byId: ReadonlyMap<string, 
     const existing = merged.get(tip.id);
     if (existing) {
       for (const f of candidate.matchedFiles) existing.matchedFiles.add(f);
+      if (candidate.matchedConcepts) {
+        existing.matchedConcepts ??= new Set();
+        for (const c of candidate.matchedConcepts) existing.matchedConcepts.add(c);
+      }
       if (candidate.keywordScore !== undefined) {
         existing.keywordScore = Math.max(existing.keywordScore ?? 0, candidate.keywordScore);
       }
     } else {
-      merged.set(tip.id, { node: tip, matchedFiles: new Set(candidate.matchedFiles), keywordScore: candidate.keywordScore });
+      merged.set(tip.id, {
+        node: tip,
+        matchedFiles: new Set(candidate.matchedFiles),
+        // Omitted when absent so pre-concept candidates keep their exact shape.
+        ...(candidate.matchedConcepts ? { matchedConcepts: new Set(candidate.matchedConcepts) } : {}),
+        keywordScore: candidate.keywordScore,
+      });
     }
   }
   return [...merged.values()];
@@ -93,7 +134,10 @@ export function rankCandidates(candidates: Candidate[], now: string = new Date()
     .map((c) => {
       const ageMs = Math.max(0, nowMs - new Date(c.node.txnTime).getTime());
       const recency = 1 / (1 + ageMs / DAY_MS);
-      return { ...c, score: c.matchedFiles.size * 10 + (c.keywordScore ?? 0) + recency };
+      // A matched concept is structural evidence of the same weight as a
+      // matched anchor file.
+      const structural = c.matchedFiles.size + (c.matchedConcepts?.size ?? 0);
+      return { ...c, score: structural * 10 + (c.keywordScore ?? 0) + recency };
     })
     .sort((a, b) => b.score - a.score);
 }

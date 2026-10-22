@@ -7,7 +7,7 @@ import type { Conflict } from "../supersede/conflicts.js";
 import type { Duplicate } from "../supersede/duplicates.js";
 import type { SupersedeOptions } from "../supersede/supersede.js";
 import type { StoreIssue } from "../store/store.js";
-import type { MemoryNode } from "../store/types.js";
+import type { MemoryNode, Trigger } from "../store/types.js";
 /** Canonical store layout: every memory lives in `<repoRoot>/.nocetta/memory`. */
 export declare const MEMORY_DIR = ".nocetta/memory";
 export interface OpenOptions {
@@ -30,6 +30,16 @@ export interface Worklist {
     /** Live beliefs that say the same thing — the accretion a warning-ignoring
      * capture leaves behind. Converged by superseding one side. */
     duplicates: Duplicate[];
+    /** Live concepts (entities with path/symbol recognizers) whose recognizers
+     * now match zero files — e.g. the directory they named moved. Such a
+     * concept can never be in play again, so every memory linked to it is
+     * silently unreachable. Fixed by superseding the concept with working
+     * recognizers (memory_remember kind "entity", supersedes: its id), or
+     * retiring it. */
+    recognizerDrift: {
+        node: MemoryNode;
+        reason: string;
+    }[];
 }
 /**
  * The whole loop behind one object. The engine's functions stay pure
@@ -75,6 +85,9 @@ export interface Nocetta {
      * mandatory reason. Not a supersession: the node simply leaves "current"
      * and stays visible to asOf. */
     retire(nodeId: string, reason: string): MemoryNode;
+    /** Link a live memory to a live concept, in place (concept given by id or
+     * unique 8+ char prefix); `triggers` replaces the memory's triggers. */
+    link(nodeId: string, conceptRef: string, triggers?: Trigger[]): MemoryNode;
     asOf(atTxnTime: string): MemoryNode[];
 }
 /**

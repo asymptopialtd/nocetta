@@ -12,5 +12,11 @@ import { appendRecall } from "./log.js";
  * conservative fallback when we can't scope it).
  */
 export function runPreCompactHook(repoRoot, input) {
-    appendRecall(repoRoot, { t: new Date().toISOString(), kind: "compaction", ids: [], session: input.session_id });
+    appendRecall(repoRoot, {
+        t: new Date().toISOString(),
+        kind: "compaction",
+        ids: [],
+        session: input.session_id,
+        ...(input.agent_id ? { agent: input.agent_id } : {}),
+    });
 }

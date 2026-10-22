@@ -10,6 +10,8 @@ import { contextTriggered, searchMemory } from "../retrieval/search.js";
 import type { SearchQuery, SearchResult } from "../retrieval/types.js";
 import { reAnchor } from "../repair/re-anchor.js";
 import type { ReAnchorRequest } from "../repair/re-anchor.js";
+import { diskReader, isFileBased, listRepoFiles, matchesAnyFile } from "../concepts/repo-files.js";
+import { link } from "../repair/link.js";
 import { retire } from "../repair/retire.js";
 import { findConflicts } from "../supersede/conflicts.js";
 import type { Conflict } from "../supersede/conflicts.js";
@@ -21,7 +23,7 @@ import type { SupersedeOptions } from "../supersede/supersede.js";
 import { isCurrent, writeIndex } from "../store/index-file.js";
 import { filenameFor, readStore, writeNode } from "../store/store.js";
 import type { StoreIssue } from "../store/store.js";
-import type { MemoryNode } from "../store/types.js";
+import type { MemoryNode, Trigger } from "../store/types.js";
 
 /** Canonical store layout: every memory lives in `<repoRoot>/.nocetta/memory`. */
 export const MEMORY_DIR = ".nocetta/memory";
@@ -44,6 +46,13 @@ export interface Worklist {
   /** Live beliefs that say the same thing — the accretion a warning-ignoring
    * capture leaves behind. Converged by superseding one side. */
   duplicates: Duplicate[];
+  /** Live concepts (entities with path/symbol recognizers) whose recognizers
+   * now match zero files — e.g. the directory they named moved. Such a
+   * concept can never be in play again, so every memory linked to it is
+   * silently unreachable. Fixed by superseding the concept with working
+   * recognizers (memory_remember kind "entity", supersedes: its id), or
+   * retiring it. */
+  recognizerDrift: { node: MemoryNode; reason: string }[];
 }
 
 /**
@@ -80,6 +89,9 @@ export interface Nocetta {
    * mandatory reason. Not a supersession: the node simply leaves "current"
    * and stays visible to asOf. */
   retire(nodeId: string, reason: string): MemoryNode;
+  /** Link a live memory to a live concept, in place (concept given by id or
+   * unique 8+ char prefix); `triggers` replaces the memory's triggers. */
+  link(nodeId: string, conceptRef: string, triggers?: Trigger[]): MemoryNode;
   asOf(atTxnTime: string): MemoryNode[];
 }
 
@@ -103,6 +115,29 @@ export function loadRepoState(repoRoot: string, nodes: readonly MemoryNode[]): R
     }
   }
   return state;
+}
+
+/**
+ * Recognizer drift: live concepts whose file-based recognizers match no file
+ * in the repo now. The repo listing is paid only when such a concept exists,
+ * so a store without concepts adds nothing to the worklist's cost. Event-only
+ * concepts have no file universe and are never drift.
+ */
+function recognizerDrift(repoRoot: string, live: readonly MemoryNode[], locator?: SymbolLocator): { node: MemoryNode; reason: string }[] {
+  const concepts = live.filter((n) => n.kind === "entity" && n.recognizers?.some(isFileBased));
+  if (concepts.length === 0) return [];
+  const files = listRepoFiles(repoRoot);
+  const read = diskReader(repoRoot);
+  return concepts
+    .filter((n) => !matchesAnyFile(n.recognizers!, files, read, locator))
+    .map((node) => ({
+      node,
+      reason: `recognizers match no files: ${node
+        .recognizers!.filter(isFileBased)
+        .map((r) => (r.type === "path" ? `path "${r.pattern}"` : r.type === "symbol" ? `symbol /${r.name}/` : ""))
+        .join(", ")}`,
+    }))
+    .sort((a, b) => a.node.id.localeCompare(b.node.id));
 }
 
 /** The tip lands first: if the never-leak gate refuses it, the old fact
@@ -210,6 +245,7 @@ export function open(repoRoot: string, opts: OpenOptions = {}): Nocetta {
           .sort((a, b) => a.node.id.localeCompare(b.node.id)),
         conflicts: findConflicts(live),
         duplicates: findDuplicates(live),
+        recognizerDrift: recognizerDrift(repoRoot, live, locator),
       };
     },
 
@@ -225,6 +261,13 @@ export function open(repoRoot: string, opts: OpenOptions = {}): Nocetta {
       reload();
       regenerateIndex();
       return retired;
+    },
+
+    link(nodeId: string, conceptRef: string, triggers?: Trigger[]): MemoryNode {
+      const linked = link(memoryDir, cache, nodeId, conceptRef, { triggers });
+      reload();
+      regenerateIndex();
+      return linked;
     },
 
     asOf(atTxnTime: string): MemoryNode[] {

@@ -22,10 +22,12 @@ export interface PriorInjection {
      * used, so it is suppressed permanently (for this session, until a
      * compaction marker resets the window — see user-prompt-submit-hook.ts). */
     acked: boolean;
-    /** True when the prior injection came from an anchor match, not a keyword
-     * hit. An anchor surfaced the memory precisely once already, so a repeat
-     * anchor is suppressed — but a prior keyword injection (possibly a false
-     * positive the agent ignored) never mutes a later anchor match. */
+    /** True when the prior injection came from structural evidence — an anchor
+     * match or a concept match — not a keyword hit. (The name predates
+     * concepts; a concept match is the same kind of evidence.) Structure
+     * surfaced the memory precisely once already, so a repeat structural match
+     * is suppressed — but a prior keyword injection (possibly a false positive
+     * the agent ignored) never mutes a later structural match. */
     viaAnchor: boolean;
 }
 export interface PushRecallOptions {
@@ -40,10 +42,24 @@ export interface PushRecallPick {
     node: MemoryNode;
     score: number;
     /** How this pick was found — recorded on the inject event so a later turn's
-     * dedup knows whether an anchor already surfaced it (suppress) or only a
-     * keyword did (an anchor may still override). */
+     * dedup knows whether structure already surfaced it (suppress) or only a
+     * keyword did (structure may still override). True for anchor AND concept
+     * picks. */
     viaAnchor: boolean;
+    /** The finer-grained source, for the inject event's `source` field. A pick
+     * that matched both an in-play concept and an anchor reports "concept" —
+     * the concept is what the injection text cites. */
+    source: "anchor" | "concept" | "keyword";
+    /** The in-play concept ids the pick matched (concept picks only). */
+    matchedConcepts?: string[];
+    /** The queried files the pick's anchors matched (anchor picks only). */
+    matchedFiles?: string[];
 }
+/** The most memories one hook event may inject. Two keeps a multi-rule event
+ * (a test file that is both a test-suite and a migration concern) useful
+ * while a third would start to read as a wall of reminders; whatever the cap
+ * drops is never logged as injected, so it stays eligible on the next event. */
+export declare const MAX_INJECTIONS_PER_EVENT = 2;
 /**
  * How much a previously-ignored candidate's score must climb before it is
  * allowed to re-fire. BM25 scores here aren't normalized (keyword.ts), so
@@ -62,3 +78,24 @@ export declare const RISING_BAR_MARGIN = 4;
  * shape; this function trusts, and never re-derives, that staleness filter.
  */
 export declare function selectPushRecall(candidates: readonly RankedCandidate[], priorInjections: readonly PriorInjection[], opts: PushRecallOptions): PushRecallPick | null;
+export interface StructuralRecallOptions {
+    /** Cap on picks; defaults to MAX_INJECTIONS_PER_EVENT. */
+    max?: number;
+    /** Recognizer count per concept id — the narrowness proxy for ordering
+     * (fewer recognizers = narrower concept). Concepts missing from the map
+     * rank as broadest. */
+    conceptBreadth?: ReadonlyMap<string, number>;
+}
+/**
+ * The tool-event hooks' selector (PostToolUse, SubagentStart): every
+ * structural candidate (anchor or concept match — there is no keyword path
+ * here, an event has no prompt text to search) that dedup admits, ordered and
+ * capped. Order: authority "invariant" first (a user-stated rule outranks a
+ * default belief), then narrowest concept (fewest recognizers — a deliberate
+ * proxy: a one-recognizer concept like "the migrations directory" is more
+ * specific than a five-pattern "tests everywhere" concept; an anchor-only
+ * match counts as narrowest, being tied to the exact file), then score, then
+ * id for determinism. Same current-only trust as selectPushRecall:
+ * `candidates` must already be filterLive'd.
+ */
+export declare function selectStructuralRecall(candidates: readonly RankedCandidate[], priorInjections: readonly PriorInjection[], opts?: StructuralRecallOptions): PushRecallPick[];

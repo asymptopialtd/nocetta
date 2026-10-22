@@ -1,4 +1,4 @@
-import type { Authority, MemoryNode, NodeKind } from "../store/types.js";
+import type { Authority, MemoryNode, NodeKind, Recognizer, Trigger } from "../store/types.js";
 export interface RememberRequest {
     body: string;
     kind: NodeKind;
@@ -20,6 +20,16 @@ export interface RememberRequest {
     /** The git commit this fact ties to. Stored and surfaced only — nocetta
      * never interprets or verifies it. */
     commit?: string;
+    /** Non-entity nodes: ids (or unique 8+ char id prefixes) of the live
+     * concepts this memory is about. Resolved to supersession tips and stored
+     * as such; a ref that is not a live concept refuses. */
+    concepts?: string[];
+    /** When a concept-linked memory is pushed. Defaults, when `concepts` is
+     * given, to ["edit", "delegate"]. Requires `concepts`. */
+    triggers?: Trigger[];
+    /** `entity` nodes only: what puts this concept in play. Refused when the
+     * set matches zero files, or exactly the files of an existing concept. */
+    recognizers?: Recognizer[];
 }
 export interface RememberOptions {
     /** Where `artifactPath` resolves; required when anchoring unless readArtifact is given. */

@@ -13,7 +13,9 @@ import { selectPushRecall } from "./push-recall.js";
 // positive, favoring silence on the close calls. See README's push-recall
 // section for the full sampled distribution.
 const DEFAULT_FLOOR = 9;
-function isOff() {
+/** NOCETTA_PUSH_OFF — the one kill switch for every pushing hook (this one,
+ * PostToolUse, SubagentStart). */
+export function isOff() {
     return /^(1|on|true)$/i.test(process.env.NOCETTA_PUSH_OFF ?? "");
 }
 function floorFromEnv() {
@@ -45,7 +47,7 @@ export function runUserPromptSubmitHook(repoRoot, input) {
     const repoState = loadRepoState(repoRoot, nodes);
     const filesInPlay = extractFilePaths(prompt, repoRoot, input.cwd ?? repoRoot);
     const candidates = rankedSearch(nodes, repoState, { filesInPlay, keyword: prompt });
-    const pick = selectPushRecall(candidates, priorInjectionsFor(repoRoot, input.session_id), { floor: floorFromEnv() });
+    const pick = selectPushRecall(candidates, priorInjectionsFor(repoRoot, input.session_id, input.agent_id), { floor: floorFromEnv() });
     if (!pick)
         return { output: null };
     appendRecall(repoRoot, {
@@ -53,8 +55,9 @@ export function runUserPromptSubmitHook(repoRoot, input) {
         kind: "inject",
         ids: [pick.node.id],
         session: input.session_id,
+        ...(input.agent_id ? { agent: input.agent_id } : {}),
         score: pick.score,
-        source: pick.viaAnchor ? "anchor" : "keyword",
+        source: pick.source,
     });
     const summary = pick.node.summary?.trim() || pick.node.body.trim().split("\n", 1)[0] || "(no summary)";
     const additionalContext = `nocetta: a current belief that may relate to this — "${summary}" (id ${pick.node.id.slice(0, 8)}); ` +
@@ -73,25 +76,33 @@ export function runUserPromptSubmitHook(repoRoot, input) {
  * held them was summarized away, so "the agent already saw this" no longer
  * holds and re-surfacing a still-relevant memory is help, not nagging.
  */
-export function priorInjectionsFor(repoRoot, sessionId) {
+export function priorInjectionsFor(repoRoot, sessionId, agentId) {
     if (!sessionId)
         return [];
     const events = readRecallLog(repoRoot);
-    // Latest compaction that applies to this session — an exact session match,
+    // The dedup context is session + agent ("main" when no agent_id): a
+    // subagent has its own fresh context window, so a rule injected into the
+    // main session must not count as "already seen" there — that suppression
+    // was the bug subagent hooks exist to fix. Lines written before agent
+    // tagging carry no `agent`, which is exactly main.
+    const agent = agentId ?? "main";
+    const sameContext = (e) => (e.agent ?? "main") === agent;
+    // Latest compaction that applies to this context — an exact session match,
     // or a session-less marker (the PreCompact fallback), whichever is newer.
     let resetAt = "";
     for (const e of events) {
-        if (e.kind === "compaction" && (e.session === sessionId || e.session === undefined) && e.t > resetAt)
+        if (e.kind === "compaction" && (e.session === sessionId || e.session === undefined) && sameContext(e) && e.t > resetAt)
             resetAt = e.t;
     }
     const lastInjectById = new Map();
     for (const event of events) {
-        if (event.kind !== "inject" || event.session !== sessionId)
+        if (event.kind !== "inject" || event.session !== sessionId || !sameContext(event))
             continue;
         if (resetAt && event.t <= resetAt)
             continue; // pre-compaction — expired
         for (const id of event.ids) {
-            lastInjectById.set(id, { score: event.score ?? 0, at: event.t, viaAnchor: event.source === "anchor" });
+            // A concept match is structural evidence exactly like an anchor match.
+            lastInjectById.set(id, { score: event.score ?? 0, at: event.t, viaAnchor: event.source === "anchor" || event.source === "concept" });
         }
     }
     const acks = events.filter((e) => e.kind === "ack");

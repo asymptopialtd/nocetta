@@ -5,8 +5,9 @@ import type { Conflict } from "../supersede/conflicts.js";
 import { findDuplicates } from "../supersede/duplicates.js";
 import type { Duplicate } from "../supersede/duplicates.js";
 import { supersede } from "../supersede/supersede.js";
+import { checkConceptFields } from "../concepts/capture.js";
 import { writeNode } from "../store/store.js";
-import type { Authority, MemoryNode, NodeKind } from "../store/types.js";
+import type { Authority, MemoryNode, NodeKind, Recognizer, Trigger } from "../store/types.js";
 import { createNode } from "./create.js";
 
 export interface RememberRequest {
@@ -30,6 +31,16 @@ export interface RememberRequest {
   /** The git commit this fact ties to. Stored and surfaced only — nocetta
    * never interprets or verifies it. */
   commit?: string;
+  /** Non-entity nodes: ids (or unique 8+ char id prefixes) of the live
+   * concepts this memory is about. Resolved to supersession tips and stored
+   * as such; a ref that is not a live concept refuses. */
+  concepts?: string[];
+  /** When a concept-linked memory is pushed. Defaults, when `concepts` is
+   * given, to ["edit", "delegate"]. Requires `concepts`. */
+  triggers?: Trigger[];
+  /** `entity` nodes only: what puts this concept in play. Refused when the
+   * set matches zero files, or exactly the files of an existing concept. */
+  recognizers?: Recognizer[];
 }
 
 export interface RememberOptions {
@@ -110,6 +121,11 @@ export function remember(
   opts: RememberOptions = {},
 ): { node: MemoryNode; superseded: MemoryNode | null; warnings: string[] } {
   const target = anchorTarget(req);
+  const conceptFields = checkConceptFields(req, nodes, {
+    repoRoot: opts.repoRoot,
+    readArtifact: opts.readArtifact,
+    now: opts.now,
+  });
 
   const node = createNode({
     body: req.body,
@@ -122,6 +138,7 @@ export function remember(
     // over that default instead of falling through to it.
     ...(req.summary !== undefined ? { summary: req.summary } : {}),
     ...(req.commit !== undefined ? { commit: req.commit } : {}),
+    ...conceptFields,
     // createNode's clock is real time; a deterministic one rides the same
     // explicit-values-win path.
     ...(opts.now !== undefined ? { validFrom: opts.now, txnTime: opts.now } : {}),

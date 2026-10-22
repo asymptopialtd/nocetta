@@ -1,6 +1,10 @@
 const KINDS = new Set<string>(["claim", "value", "entity", "lore-fact"]);
 const AUTHORITIES = new Set<string>(["invariant", "default"]);
 const EDGE_TYPES = new Set<string>(["anchored-to", "superseded-by", "supersedes", "restates"]);
+const TRIGGERS = new Set<string>(["edit", "delegate", "run"]);
+/** The kinds a code extractor emits; "content-span" is the markdown locator's
+ * and never a symbol a recognizer can name. */
+const SYMBOL_KINDS = new Set<string>(["function", "class", "method", "const"]);
 
 // Shape first, then parseability: Date.parse alone accepts loose English forms
 // ("Jan 1, 2026"), and the shape check is what rejects them. Impossible months
@@ -47,6 +51,57 @@ function checkEdge(value: unknown, index: number, reasons: string[]): void {
   const target = value.target;
   if (target === undefined) reasons.push(`edge ${index}: missing target`);
   else if (typeof target !== "string" || target.length === 0) reasons.push(`edge ${index}: target must be a non-empty string`);
+}
+
+function nonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0;
+}
+
+function compiles(source: string): boolean {
+  try {
+    new RegExp(source);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Shape only: a hand-edited recognizer with an unknown type or a regex that
+ * cannot compile would otherwise throw (or silently never match) inside a
+ * hook; quarantining the file surfaces it in the worklist instead. Whether a
+ * recognizer matches anything is a capture-time/worklist question, not a
+ * parse one. */
+function checkRecognizer(value: unknown, index: number, reasons: string[]): void {
+  if (!isMapping(value)) {
+    reasons.push(`recognizer ${index} is not a key-value mapping (got ${typeName(value)})`);
+    return;
+  }
+  if (value.type === "path") {
+    if (!nonEmptyString(value.pattern)) reasons.push(`recognizer ${index}: path needs a non-empty pattern`);
+  } else if (value.type === "symbol") {
+    if (!nonEmptyString(value.name)) reasons.push(`recognizer ${index}: symbol needs a non-empty name`);
+    else if (!compiles(value.name)) reasons.push(`recognizer ${index}: symbol name is not a valid regex: ${JSON.stringify(value.name)}`);
+    if (value.kind !== undefined && (typeof value.kind !== "string" || !SYMBOL_KINDS.has(value.kind))) {
+      reasons.push(`recognizer ${index}: unknown symbol kind: ${JSON.stringify(value.kind)}`);
+    }
+  } else if (value.type === "event") {
+    if (!nonEmptyString(value.tool)) reasons.push(`recognizer ${index}: event needs a non-empty tool`);
+    if (value.command !== undefined && (typeof value.command !== "string" || !compiles(value.command))) {
+      reasons.push(`recognizer ${index}: event command is not a valid regex: ${JSON.stringify(value.command)}`);
+    }
+  } else {
+    reasons.push(`recognizer ${index}: unknown type: ${JSON.stringify(value.type)}`);
+  }
+}
+
+/** Per-recognizer shape reasons for a candidate recognizer list — the same
+ * checks validateNode applies to a file, reusable by capture so a write is
+ * refused for exactly what a read would quarantine. */
+export function recognizerProblems(recognizers: unknown): string[] {
+  if (!Array.isArray(recognizers)) return [`recognizers must be an array (got ${typeName(recognizers)})`];
+  const reasons: string[] = [];
+  recognizers.forEach((r, i) => checkRecognizer(r, i, reasons));
+  return reasons;
 }
 
 /**
@@ -112,6 +167,20 @@ export function validateNode(node: unknown): string[] {
   }
   if (fm.aliases !== undefined && (!Array.isArray(fm.aliases) || fm.aliases.some((alias) => typeof alias !== "string"))) {
     reasons.push("aliases must be an array of strings");
+  }
+  if (fm.concepts !== undefined && (!Array.isArray(fm.concepts) || fm.concepts.some((c) => typeof c !== "string" || c.length === 0))) {
+    reasons.push("concepts must be an array of non-empty node-id strings");
+  }
+  if (fm.triggers !== undefined) {
+    if (!Array.isArray(fm.triggers)) reasons.push(`triggers must be an array (got ${typeName(fm.triggers)})`);
+    else
+      for (const t of fm.triggers) {
+        if (typeof t !== "string" || !TRIGGERS.has(t)) reasons.push(`unknown trigger: ${JSON.stringify(t)}`);
+      }
+  }
+  if (fm.recognizers !== undefined) {
+    if (!Array.isArray(fm.recognizers)) reasons.push(`recognizers must be an array (got ${typeName(fm.recognizers)})`);
+    else fm.recognizers.forEach((r, i) => checkRecognizer(r, i, reasons));
   }
 
   return reasons;

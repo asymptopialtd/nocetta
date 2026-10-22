@@ -7,6 +7,9 @@ import type { PriorInjection } from "./push-recall.js";
 export interface UserPromptSubmitHookInput {
     prompt?: string;
     session_id?: string;
+    /** Present only inside a subagent; absent (the norm for this event) is the
+     * main session — see priorInjectionsFor. */
+    agent_id?: string;
     cwd?: string;
 }
 export type UserPromptSubmitHookOutput = {
@@ -21,6 +24,9 @@ export interface UserPromptSubmitHookResult {
      * how a hook that runs every turn still adds zero noise most turns. */
     output: UserPromptSubmitHookOutput | null;
 }
+/** NOCETTA_PUSH_OFF — the one kill switch for every pushing hook (this one,
+ * PostToolUse, SubagentStart). */
+export declare function isOff(): boolean;
 /**
  * The push half of rung 2: unlike the Stop hook (citation-only, never
  * injects), this one deliberately does — but at most one node, only above
@@ -45,7 +51,7 @@ export declare function runUserPromptSubmitHook(repoRoot: string, input: UserPro
  * held them was summarized away, so "the agent already saw this" no longer
  * holds and re-surfacing a still-relevant memory is help, not nagging.
  */
-export declare function priorInjectionsFor(repoRoot: string, sessionId: string | undefined): PriorInjection[];
+export declare function priorInjectionsFor(repoRoot: string, sessionId: string | undefined, agentId?: string): PriorInjection[];
 /**
  * Repo-relative file paths named in the prompt, so a memory anchored to a file
  * the user is talking *about* can surface even before any edit — this is what

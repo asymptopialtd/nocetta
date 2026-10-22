@@ -26,6 +26,11 @@ export interface ShapedNode {
     summary?: string;
     /** The git commit this fact ties to, when the caller supplied one. */
     commit?: string;
+    /** `entity` concepts: what puts it in play. */
+    recognizers?: MemoryNode["recognizers"];
+    /** Memories: the concept ids they link to, and when they are pushed. */
+    concepts?: string[];
+    triggers?: string[];
     body: string;
 }
 /** The as-of view: superseded and retired beliefs, where the validity window

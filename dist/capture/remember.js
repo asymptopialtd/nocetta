@@ -2,6 +2,7 @@ import { resolveAnchor } from "../anchor/resolve.js";
 import { findConflicts } from "../supersede/conflicts.js";
 import { findDuplicates } from "../supersede/duplicates.js";
 import { supersede } from "../supersede/supersede.js";
+import { checkConceptFields } from "../concepts/capture.js";
 import { writeNode } from "../store/store.js";
 import { createNode } from "./create.js";
 /**
@@ -61,6 +62,11 @@ function duplicateWarningFor(duplicate, newId) {
  */
 export function remember(memoryDir, nodes, req, opts = {}) {
     const target = anchorTarget(req);
+    const conceptFields = checkConceptFields(req, nodes, {
+        repoRoot: opts.repoRoot,
+        readArtifact: opts.readArtifact,
+        now: opts.now,
+    });
     const node = createNode({
         body: req.body,
         kind: req.kind,
@@ -72,6 +78,7 @@ export function remember(memoryDir, nodes, req, opts = {}) {
         // over that default instead of falling through to it.
         ...(req.summary !== undefined ? { summary: req.summary } : {}),
         ...(req.commit !== undefined ? { commit: req.commit } : {}),
+        ...conceptFields,
         // createNode's clock is real time; a deterministic one rides the same
         // explicit-values-win path.
         ...(opts.now !== undefined ? { validFrom: opts.now, txnTime: opts.now } : {}),

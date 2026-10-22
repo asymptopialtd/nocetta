@@ -1,11 +1,37 @@
 import { z } from "zod";
+import { ANCHOR_STRATEGY_BY_EXTENSION, extensionOf } from "../anchor/locate-any.js";
 import { createNode } from "../capture/create.js";
+import { conceptLabel } from "../concepts/concept-index.js";
+import { diskReader, listRepoFiles } from "../concepts/repo-files.js";
+import { recentTouchedPaths, suggestConcepts } from "../concepts/suggest.js";
+import type { ConceptSuggestion } from "../concepts/suggest.js";
+import { loadRepoState } from "../facade/open.js";
 import type { Nocetta } from "../facade/open.js";
-import { appendRecall } from "../recall/index.js";
+import { appendRecall, readRecallLog } from "../recall/index.js";
+import type { MemoryNode } from "../store/types.js";
 import { shapeBelief, shapeHit, shapeLines, shapeWorklist } from "./shape.js";
 
 const KIND = z.enum(["claim", "value", "entity", "lore-fact"]);
 const AUTHORITY = z.enum(["invariant", "default"]);
+const TRIGGER = z.enum(["edit", "delegate", "run"]);
+/** The recognizer vocabulary an entity (a concept) is written with. */
+const RECOGNIZER = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("path"), pattern: z.string().min(1).describe('Glob over repo-relative paths: ** (any depth), * (within a segment), ? — e.g. "test/**/*.test.ts"') }),
+  z.object({
+    type: z.literal("symbol"),
+    name: z.string().min(1).describe("Regex on a symbol name in a file the event touched (unanchored, like grep)"),
+    kind: z.enum(["function", "class", "method", "const"]).optional().describe("Narrow to one symbol kind"),
+  }),
+  z.object({
+    type: z.literal("event"),
+    tool: z.string().min(1).describe('The hook event\'s tool_name, exactly — e.g. "Bash"'),
+    command: z.string().optional().describe('Bash only (and required for it): regex on the command, e.g. "^go test"'),
+  }),
+]);
+
+/** Cap on touched files whose sources are read to evaluate symbol recognizers
+ * for a concept suggestion — a result-building nicety must stay cheap. */
+const SUGGEST_MAX_FILES = 20;
 
 /** A body well past this is a candidate for the soft length nudge (decision
  * 81b95760) — not a limit, just the line where the shape suggestion fires. */
@@ -103,6 +129,8 @@ export const TOOLS: readonly ToolDef[] = [
       "Only claim and lore-fact anchor; value and entity are always unanchored — an anchor passed with them is refused. " +
       "Give a one-line summary when the fact isn't already one line; body should read as a lead sentence then **Why:**/**How to apply:** for anything with rationale, with [[wikilinks]] to related nodes. " +
       "Unknown or ambiguous anchor names are refused with the candidates — fix the name and retry; a body containing secrets is refused outright and nothing is written. " +
+      "A rule that applies wherever some kind of work happens (\"tests pin intended behavior\") has no single anchor: link it to a concept instead — concepts: [<concept id>] (optional triggers: edit, delegate, run; default edit+delegate) — and it is surfaced when that concept is in play, including inside subagents. " +
+      "A concept is an entity node written with recognizers (what puts it in play): [{type:\"path\",pattern:\"test/**/*.test.ts\"},{type:\"symbol\",name:\"^Test\",kind:\"function\"},{type:\"event\",tool:\"Bash\",command:\"^go test\"}]; a recognizer set matching zero repo files, or exactly an existing concept's files, is refused. " +
       "Conflict and duplicate advisories come back as warnings: they are advice, the write still happened. A duplicate advisory means the store already holds this belief — supersede the named node instead of keeping both, or drop the write. " +
       'Example: {"body":"foo returns the number one","kind":"claim","artifact_path":"src/foo.ts","symbol":"foo"}.',
     {
@@ -116,8 +144,11 @@ export const TOOLS: readonly ToolDef[] = [
       authority: AUTHORITY.optional().describe('"invariant" = a directive the user stated or a convention that must outrank contradicting defaults; your own conclusions stay "default" (default: "default")'),
       supersedes: z.string().optional().describe("Node id this fact replaces, in one call (capture-as-supersession)"),
       commit: z.string().optional().describe("The git commit (short or full SHA) this fact ties to — stored and surfaced only, never interpreted"),
+      concepts: z.array(z.string()).optional().describe("Concept ids (entity nodes with recognizers) this memory is about; it is pushed when one is in play. Not for entity nodes"),
+      triggers: z.array(TRIGGER).optional().describe('When a concept-linked memory is pushed: "edit" (a matching file is edited), "delegate" (a subagent is briefed on matching files), "run" (a matching command runs). Default edit + delegate; needs concepts'),
+      recognizers: z.array(RECOGNIZER).optional().describe("entity nodes only: what puts this concept in play (any one match suffices)"),
     },
-    (nc, { body, kind, summary, artifact_path, symbol_name, heading, scope, authority, supersedes, commit }) => {
+    (nc, { body, kind, summary, artifact_path, symbol_name, heading, scope, authority, supersedes, commit, concepts, triggers, recognizers }) => {
       const { node, superseded, warnings, file } = nc.remember({
         body,
         kind,
@@ -129,6 +160,9 @@ export const TOOLS: readonly ToolDef[] = [
         authority,
         supersedes,
         commit,
+        concepts,
+        triggers,
+        recognizers,
       });
       const notes = [
         // Post-write staging hint (decision 5d24cc83): a nudge the agent acts
@@ -143,11 +177,30 @@ export const TOOLS: readonly ToolDef[] = [
           `body is ${body.length} chars — consider a lead sentence then **Why:**/**How to apply:** sections (with [[wikilinks]] to related nodes), or supersede this node with a tighter one`,
         );
       }
+      // Concept suggestion (deterministic, never an auto-link): a memory that
+      // is about a kind of work, written with no concept, may belong to one
+      // the session was just editing inside.
+      const suggested = node.kind === "entity" || (node.concepts?.length ?? 0) > 0 ? [] : suggestConceptsFor(nc, node);
+      if (suggested.length > 0) {
+        notes.push(
+          `if this applies wherever that concept is in play, link it: memory_repair {"node_id":"${node.id}","action":"link","concept":"<suggested id>"} — suggestions are never applied automatically`,
+        );
+      }
       return JSON.stringify({
         id: node.id,
         anchor: node.anchors.map((a) => a.locator),
         scope: node.scope,
+        ...(node.concepts ? { concepts: node.concepts } : {}),
         ...(superseded ? { superseded: superseded.id } : {}),
+        ...(suggested.length > 0
+          ? {
+              suggested_concepts: suggested.map((s) => ({
+                id: s.concept.id,
+                name: conceptLabel(s.concept),
+                matched: s.evidence,
+              })),
+            }
+          : {}),
         warnings,
         file,
         notes,
@@ -179,6 +232,12 @@ export const TOOLS: readonly ToolDef[] = [
         scope: old.scope,
         authority: old.authority,
         anchors: old.anchors,
+        // Routing is part of the subject, like anchors: a corrected rule must
+        // keep reaching the work it was written for, and a corrected concept
+        // keeps recognizing what it recognized.
+        ...(old.concepts ? { concepts: old.concepts } : {}),
+        ...(old.triggers ? { triggers: old.triggers } : {}),
+        ...(old.recognizers ? { recognizers: old.recognizers } : {}),
       });
       const result = nc.supersede(old_id, next, { restates });
       return JSON.stringify({ superseded: result.old.id, validTo: result.old.validTo, tip: result.next.id });
@@ -187,7 +246,7 @@ export const TOOLS: readonly ToolDef[] = [
 
   defineTool(
     "memory_worklist",
-    "What needs attention: dirty nodes (the code each is anchored to changed since capture — listed with the reason verbatim and the artifactPath to repair against), cross-authority conflicts that need a supersede, duplicate pairs (two live beliefs saying the same thing — converge them by superseding the weaker copy), and quarantined store files. " +
+    "What needs attention: dirty nodes (the code each is anchored to changed since capture — listed with the reason verbatim and the artifactPath to repair against), cross-authority conflicts that need a supersede, duplicate pairs (two live beliefs saying the same thing — converge them by superseding the weaker copy), recognizer drift (a concept whose recognizers now match zero files, so its linked memories can never surface), and quarantined store files. " +
       "Run it after edits or refactors, and before trusting recall. Dirty nodes are repaired via memory_repair (action \"reanchor\"), or retired there if the belief is simply gone. Example: {}.",
     {},
     (nc) => shapeWorklist(nc.worklist(), nc.issues()),
@@ -197,15 +256,23 @@ export const TOOLS: readonly ToolDef[] = [
     "memory_repair",
     "Close an item from memory_worklist. action \"reanchor\": the dirty node's anchor is re-resolved against the artifact's current source and its locator+hash rewritten — the belief itself is untouched; give symbol_name (the exact symbol name) or heading (the exact heading), the same names memory_remember accepts. " +
       "action \"retire\": the belief's subject is gone; closes the node's validity window and requires reason. " +
+      "action \"link\": attach a live memory to a concept (concept = its id, e.g. from a remember suggestion) so it surfaces whenever that concept is in play; optional triggers. " +
       'Example: {"node_id":"<id from memory_worklist>","action":"reanchor","symbol":"foo"}.',
     {
       node_id: z.string().describe("The node to repair"),
-      action: z.enum(["reanchor", "retire"]).describe('"reanchor" fixes a drifted anchor in place; "retire" closes a belief whose subject is gone'),
+      action: z.enum(["reanchor", "retire", "link"]).describe('"reanchor" fixes a drifted anchor in place; "retire" closes a belief whose subject is gone; "link" attaches the memory to a concept'),
       symbol_name: z.string().optional().describe("Exact symbol name to re-resolve the anchor against (reanchor on code)"),
       heading: z.string().optional().describe("Exact markdown heading to re-resolve the anchor against (reanchor on docs)"),
       reason: z.string().optional().describe("Why the belief is gone (required for retire)"),
+      concept: z.string().optional().describe("Concept id to link the memory to (required for link)"),
+      triggers: z.array(TRIGGER).optional().describe("link only: replace when the memory is pushed (edit, delegate, run)"),
     },
-    (nc, { node_id, action, symbol_name, heading, reason }) => {
+    (nc, { node_id, action, symbol_name, heading, reason, concept, triggers }) => {
+      if (action === "link") {
+        if (concept === undefined) throw new Error('memory_repair: action "link" needs concept — the id of a live concept (an entity with recognizers)');
+        const linked = nc.link(node_id, concept, triggers);
+        return JSON.stringify({ id: linked.id, concepts: linked.concepts, ...(linked.triggers ? { triggers: linked.triggers } : {}) });
+      }
       if (action === "reanchor") {
         // Validation is the engine's single voice: reAnchor refuses a request
         // that names nothing with the same message capture would give.
@@ -232,3 +299,31 @@ export const TOOLS: readonly ToolDef[] = [
     },
   ),
 ];
+
+/**
+ * Up to two live concepts the session was just working inside, for a memory
+ * written without one. Evidence is the recall log's `touch` events (files the
+ * PostToolUse hook saw edited). Best-effort: any failure is "no suggestion" —
+ * the result is advice riding a write that already succeeded.
+ */
+function suggestConceptsFor(nc: Nocetta, node: MemoryNode): ConceptSuggestion[] {
+  try {
+    const now = new Date().toISOString();
+    const nodes = nc.nodes();
+    if (!nodes.some((n) => n.kind === "entity" && (n.recognizers?.length ?? 0) > 0)) return [];
+    // The MCP server cannot see Claude Code's session id, so this is the
+    // fallback described on recentTouchedPaths: touches from the last 30 minutes.
+    const touched = recentTouchedPaths(readRecallLog(nc.repoRoot), now).slice(0, SUGGEST_MAX_FILES);
+    if (touched.length === 0) return [];
+    const state = new Map(loadRepoState(nc.repoRoot, nodes));
+    const read = diskReader(nc.repoRoot);
+    for (const path of touched) {
+      if (state.has(path) || ANCHOR_STRATEGY_BY_EXTENSION[extensionOf(path)] !== "code") continue;
+      const source = read(path);
+      if (source !== undefined) state.set(path, source);
+    }
+    return suggestConcepts(nodes.filter((n) => n.id !== node.id), state, touched, listRepoFiles(nc.repoRoot), { now });
+  } catch {
+    return [];
+  }
+}

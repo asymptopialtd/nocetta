@@ -2,7 +2,7 @@ import type { SymbolLocator } from "../anchor/locator.js";
 import type { RepoState } from "../drift/repo-state.js";
 import type { MemoryNode } from "../store/types.js";
 import { candidatesFromKeyword } from "./keyword.js";
-import { applyBudget, candidatesFromFiles, filterLive, rankCandidates, resolveToTip } from "./pipeline.js";
+import { applyBudget, candidatesFromConcepts, candidatesFromFiles, filterLive, rankCandidates, resolveToTip } from "./pipeline.js";
 import type { RankedCandidate, SearchQuery, SearchResult } from "./types.js";
 
 /** Stages 1-4 given a query, stopping short of applyBudget: the ranked
@@ -15,6 +15,7 @@ export function rankedSearch(nodes: MemoryNode[], repoState: RepoState, query: S
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const candidates = [
     ...candidatesFromFiles(nodes, query.filesInPlay),
+    ...candidatesFromConcepts(nodes, query.conceptsInPlay ?? [], query.trigger),
     ...(query.keyword ? candidatesFromKeyword(nodes, query.keyword) : []),
   ];
   const resolved = resolveToTip(candidates, byId);

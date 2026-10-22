@@ -4,6 +4,9 @@ import { appendRecall } from "./log.js";
  * session, so the marker it writes is scoped to the session being compacted. */
 export interface PreCompactHookInput {
   session_id?: string;
+  /** Present only if the compaction fires inside a subagent; scopes the marker
+   * to that agent's dedup context rather than the main session's. */
+  agent_id?: string;
 }
 
 /**
@@ -19,5 +22,11 @@ export interface PreCompactHookInput {
  * conservative fallback when we can't scope it).
  */
 export function runPreCompactHook(repoRoot: string, input: PreCompactHookInput): void {
-  appendRecall(repoRoot, { t: new Date().toISOString(), kind: "compaction", ids: [], session: input.session_id });
+  appendRecall(repoRoot, {
+    t: new Date().toISOString(),
+    kind: "compaction",
+    ids: [],
+    session: input.session_id,
+    ...(input.agent_id ? { agent: input.agent_id } : {}),
+  });
 }

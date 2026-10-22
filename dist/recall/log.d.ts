@@ -1,4 +1,4 @@
-export type RecallEventKind = "recall" | "ack" | "inject" | "compaction";
+export type RecallEventKind = "recall" | "ack" | "inject" | "compaction" | "touch";
 export interface RecallEvent {
     /** ISO-8601 capture time. */
     t: string;
@@ -21,7 +21,18 @@ export interface RecallEvent {
      * prompt named) rather than a keyword hit. Dedup treats the two sources
      * differently — an anchor overrides a prior keyword suppression, so which
      * source injected a memory has to survive in the log. */
-    source?: "anchor" | "keyword";
+    source?: "anchor" | "keyword" | "concept";
+    /** `inject`/`compaction`/`touch`: the subagent (Claude Code `agent_id`) this
+     * fired in; absent means the main session. Together with `session` it keys
+     * per-context dedup — a rule injected into the main session must not
+     * suppress it for a subagent, which has a fresh context that never saw it.
+     * Absent on every line written before subagent hooks existed, which is
+     * exactly "main". */
+    agent?: string;
+    /** `touch` only: repo-relative files an edit tool just changed — the
+     * evidence memory_remember reads to suggest which concept a new memory
+     * belongs to. `ids` is empty on a touch (it names files, not memories). */
+    paths?: string[];
 }
 export declare function recallLogPath(repoRoot: string): string;
 /**
@@ -32,6 +43,16 @@ export declare function recallLogPath(repoRoot: string): string;
  * carries no ids by design and is exactly the data point dedup-reset needs.
  */
 export declare function appendRecall(repoRoot: string, event: RecallEvent): void;
+export declare function hookDebugPath(repoRoot: string): string;
+/**
+ * Opt-in capture of a hook's raw stdin (NOCETTA_HOOK_DEBUG=1), one JSON line
+ * per invocation: `{t, hook, input}`, where `input` is the parsed payload (or
+ * the raw text when it does not parse). It exists because the exact stdin
+ * schema of some hook events is not verified — a few days of captures settle
+ * it. Best-effort like the log, and covered by the same nocetta-owned
+ * `.nocetta/.gitignore` so a capture can never be committed.
+ */
+export declare function appendHookDebug(repoRoot: string, hook: string, rawInput: string): void;
 /**
  * Read the whole log, skipping any unparseable line (a half-written tail, a
  * hand-edit) rather than throwing — the ledger is a report, not a gate.

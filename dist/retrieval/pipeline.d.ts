@@ -1,11 +1,20 @@
 import type { SymbolLocator } from "../anchor/locator.js";
 import type { RepoState } from "../drift/repo-state.js";
-import type { MemoryNode } from "../store/types.js";
+import type { MemoryNode, Trigger } from "../store/types.js";
 import type { Candidate, RankedCandidate } from "./types.js";
 /** Stage 1: candidate-gen via the anchor reverse-index — any node with at
  * least one anchor into the given file set. (keyword.ts's candidatesFromKeyword
  * is the second candidate-gen source, Slice 6 — same downstream stages.) */
 export declare function candidatesFromFiles(nodes: MemoryNode[], filesInPlay: readonly string[]): Candidate[];
+/** Stage 1b: candidate-gen via concepts — any live memory tip linking a
+ * concept that is in play, whose triggers admit this moment. `conceptsInPlay`
+ * are tip ids; each memory's own `concepts` are walked to their tips too (a
+ * concept superseded since the link was written still routes to its
+ * successor). Superseded memories are skipped here, not merely resolved
+ * later: a tip written by remember(supersedes) may not link the concept, and
+ * the old node's link must not resurrect it. */
+export declare function candidatesFromConcepts(nodes: MemoryNode[], conceptsInPlay: readonly string[], trigger?: Trigger): Candidate[];
+export declare function walkToTip(node: MemoryNode, byId: ReadonlyMap<string, MemoryNode>): MemoryNode;
 /** Stage 2: resolve every candidate forward to its supersession tip, merging
  * (union of matchedFiles, max of keywordScore) any candidates that collapse
  * onto the same tip. This is what drops superseded nodes from ever being a

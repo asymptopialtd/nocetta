@@ -1,5 +1,5 @@
 import { candidatesFromKeyword } from "./keyword.js";
-import { applyBudget, candidatesFromFiles, filterLive, rankCandidates, resolveToTip } from "./pipeline.js";
+import { applyBudget, candidatesFromConcepts, candidatesFromFiles, filterLive, rankCandidates, resolveToTip } from "./pipeline.js";
 /** Stages 1-4 given a query, stopping short of applyBudget: the ranked
  * candidates still carry matchedFiles (which node in play), so a caller that
  * needs more than "node + score" — push-recall's anchor-vs-keyword guardrail
@@ -10,6 +10,7 @@ export function rankedSearch(nodes, repoState, query, locator) {
     const byId = new Map(nodes.map((n) => [n.id, n]));
     const candidates = [
         ...candidatesFromFiles(nodes, query.filesInPlay),
+        ...candidatesFromConcepts(nodes, query.conceptsInPlay ?? [], query.trigger),
         ...(query.keyword ? candidatesFromKeyword(nodes, query.keyword) : []),
     ];
     const resolved = resolveToTip(candidates, byId);

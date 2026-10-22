@@ -8,6 +8,12 @@ export function shapeNode(node) {
         ...(node.retiredReason ? { retiredReason: node.retiredReason } : {}),
         ...(node.summary ? { summary: node.summary } : {}),
         ...(node.commit ? { commit: node.commit } : {}),
+        // Concept routing, shown only when present: an agent linking a memory
+        // needs the concept's id and what it recognizes, and a linked memory's
+        // concepts say why it surfaced.
+        ...(node.recognizers?.length ? { recognizers: node.recognizers } : {}),
+        ...(node.concepts?.length ? { concepts: node.concepts } : {}),
+        ...(node.triggers?.length ? { triggers: node.triggers } : {}),
         body: node.body,
     };
 }
@@ -51,6 +57,18 @@ export function shapeWorklist(worklist, issues) {
             summaryB: d.b.summary,
         })),
         issues: issues.map((issue) => ({ file: issue.file, reason: issue.reason })),
+        // Present only when non-empty (like the repair/converge pointers): a store
+        // with no concepts sees no new key.
+        ...(worklist.recognizerDrift.length > 0
+            ? {
+                recognizerDrift: worklist.recognizerDrift.map(({ node, reason }) => ({
+                    id: node.id,
+                    concept: node.body.trim().split("\n", 1)[0],
+                    reason,
+                })),
+                fixDrift: 'a drifted concept can never fire, so its linked memories are unreachable — memory_remember kind "entity" with the same name, corrected recognizers and supersedes: <its id>; or memory_repair action "retire" if the concept is gone',
+            }
+            : {}),
         ...(worklist.dirty.length > 0
             ? {
                 repair: 're-anchor a dirty node with memory_repair (action: "reanchor", giving symbol or heading); retire it there (action: "retire") if the belief is simply gone',

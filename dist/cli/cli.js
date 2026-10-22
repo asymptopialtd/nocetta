@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { readFileSync, realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { open } from "../facade/open.js";
-import { buildLedger, classify, readRecallLog, runStopHook, runUserPromptSubmitHook, runPreCompactHook } from "../recall/index.js";
+import { appendHookDebug, buildLedger, classify, readRecallLog, runPostToolUseHook, runPreCompactHook, runStopHook, runSubagentStartHook, runUserPromptSubmitHook, } from "../recall/index.js";
 import { filenameFor } from "../store/store.js";
 import { isCurrent } from "../store/index-file.js";
 export const USAGE = `nocetta — anchored, bitemporal memory (the human/CI surface)
@@ -19,6 +19,10 @@ usage:
                                               context (reads hook JSON on stdin; NOCETTA_PUSH_FLOOR / NOCETTA_PUSH_OFF tune it — see README)
   nocetta hook pre-compact [--root]          Claude Code PreCompact hook: mark the compaction so push-recall's per-session dedup resets
                                               (a memory ignored before a compaction may resurface after — reads hook JSON on stdin)
+  nocetta hook post-tool-use [--root]        Claude Code PostToolUse hook (Edit/Write/MultiEdit/NotebookEdit/Bash): push at most two current
+                                              memories for the concepts the edit or command puts in play (also fires inside subagents)
+  nocetta hook subagent-start [--root]       Claude Code SubagentStart hook: push concept-linked memories for the files the subagent's brief names
+                                              (NOCETTA_HOOK_DEBUG=1 captures every hook's raw stdin to .nocetta/hook-debug.jsonl)
 
 --strict makes check exit 1 when anything needs attention (dirty, conflicts,
 duplicates, or issues); without it only an unreadable store fails — drift is
@@ -106,7 +110,11 @@ export async function runCli(argv) {
 }
 function checkCommand(root, strict) {
     const report = survey(open(root));
-    const unhealthy = report.dirty.length > 0 || report.conflicts.length > 0 || report.duplicates.length > 0 || report.issues.length > 0;
+    const unhealthy = report.dirty.length > 0 ||
+        report.conflicts.length > 0 ||
+        report.duplicates.length > 0 ||
+        report.recognizerDrift.length > 0 ||
+        report.issues.length > 0;
     // The gate's asymmetry is the contract: issues (an unreadable store) fail
     // in both modes — an agent serving from a quarantined store is on sand —
     // while drift, conflicts, and duplicates fail only under --strict, CI's
@@ -139,7 +147,14 @@ function lsCommand(root, kind) {
 }
 function survey(nc) {
     const worklist = nc.worklist();
-    return { nodeCount: nc.nodes().length, dirty: worklist.dirty, conflicts: worklist.conflicts, duplicates: worklist.duplicates, issues: nc.issues() };
+    return {
+        nodeCount: nc.nodes().length,
+        dirty: worklist.dirty,
+        conflicts: worklist.conflicts,
+        duplicates: worklist.duplicates,
+        recognizerDrift: worklist.recognizerDrift,
+        issues: nc.issues(),
+    };
 }
 /** The display id — the same 8 chars the filename slug carries, so a report
  * line and its file are recognizably the same node. */
@@ -180,6 +195,12 @@ function render(report) {
         for (const duplicate of report.duplicates) {
             lines.push(`  ${Math.round(duplicate.score * 100)}%  ${id8(duplicate.a)}  ${bodyHead(duplicate.a.body)}`);
             lines.push(`        ${id8(duplicate.b)}  ${bodyHead(duplicate.b.body)}`);
+        }
+    }
+    if (report.recognizerDrift.length > 0) {
+        lines.push(`recognizer drift (${report.recognizerDrift.length}):`);
+        for (const { node, reason } of report.recognizerDrift) {
+            lines.push(`  ${id8(node)}  ${bodyHead(node.body)}  ${reason}`);
         }
     }
     if (report.issues.length > 0) {
@@ -232,52 +253,70 @@ function renderLedger(ledger, eventCount) {
     return `${lines.join("\n")}\n`;
 }
 /**
- * The hook door: a Claude Code hook calls `nocetta hook <event>`, hands the
- * event JSON on stdin, and reads nothing back (these hooks are side-effects on
- * the recall log, never context the model sees — citation-only, so a hook that
- * fires every turn adds no noise). Bad or absent stdin degrades to a no-op
- * rather than an error: a telemetry hook must never fail the turn it rides.
+ * The hook door: a Claude Code hook calls `nocetta hook <event>` and hands the
+ * event JSON on stdin. stop and pre-compact are side-effects on the recall log
+ * (citation/marker only — a hook that fires every turn adds no noise); the
+ * pushing hooks (user-prompt-submit, post-tool-use, subagent-start) print an
+ * `additionalContext` payload only when something clears the bar. Bad or
+ * absent stdin degrades to a no-op rather than an error, and so does any throw
+ * inside a hook: a memory hook must never fail the turn it rides.
  */
 function hookCommand(root, sub) {
+    if (sub === null || !HOOKS.includes(sub)) {
+        return { code: 1, out: `nocetta hook: unknown hook "${sub ?? ""}" — supported: ${HOOKS.join(", ")}\n` };
+    }
+    const raw = readStdin();
+    // Opt-in capture of the raw payload for every hook (NOCETTA_HOOK_DEBUG=1):
+    // some events' stdin schemas are unverified, and this is how they get settled.
+    if (/^(1|on|true)$/i.test(process.env.NOCETTA_HOOK_DEBUG ?? ""))
+        appendHookDebug(root, sub, raw);
+    const input = parseHookInput(raw);
     if (sub === "stop") {
-        let input = {};
-        try {
-            input = JSON.parse(readFileSync(0, "utf8"));
-        }
-        catch {
-            // no piped stdin, or malformed payload: nothing to attribute, exit clean.
-        }
         runStopHook(root, input);
         return { code: 0, out: "" };
     }
-    if (sub === "user-prompt-submit") {
-        let input = {};
-        try {
-            input = JSON.parse(readFileSync(0, "utf8"));
-        }
-        catch {
-            // no piped stdin, or malformed payload: nothing to push, exit clean.
-        }
-        // Unlike the Stop hook, this one has a JSON payload to print — only when
-        // it actually injects (rule: default to silence). stdout stays empty on
-        // every other turn, same contract as Stop.
-        const { output } = runUserPromptSubmitHook(root, input);
-        return { code: 0, out: output ? JSON.stringify(output) : "" };
-    }
     if (sub === "pre-compact") {
-        let input = {};
-        try {
-            input = JSON.parse(readFileSync(0, "utf8"));
-        }
-        catch {
-            // no piped stdin, or malformed payload: mark the compaction session-less.
-        }
         // Side-effect only (PreCompact can't inject): drop a marker that resets
-        // this session's push-recall dedup window. Empty stdout, same as Stop.
+        // this context's push-recall dedup window. Empty stdout, same as Stop.
         runPreCompactHook(root, input);
         return { code: 0, out: "" };
     }
-    return { code: 1, out: `nocetta hook: unknown hook "${sub ?? ""}" — supported: stop, user-prompt-submit, pre-compact\n` };
+    // The pushing hooks print JSON only when they actually inject (rule:
+    // default to silence); stdout stays empty on every other event.
+    let output = null;
+    try {
+        if (sub === "user-prompt-submit")
+            output = runUserPromptSubmitHook(root, input).output;
+        else if (sub === "post-tool-use")
+            output = runPostToolUseHook(root, input).output;
+        else
+            output = runSubagentStartHook(root, input).output;
+    }
+    catch {
+        // fail-open: an unreadable store or a parser hiccup is silence, not a failed turn.
+    }
+    return { code: 0, out: output ? JSON.stringify(output) : "" };
+}
+const HOOKS = ["stop", "user-prompt-submit", "pre-compact", "post-tool-use", "subagent-start"];
+/** All of stdin as text; empty when nothing is piped (or stdin is closed). */
+function readStdin() {
+    try {
+        return readFileSync(0, "utf8");
+    }
+    catch {
+        return "";
+    }
+}
+/** The payload as an object. Malformed JSON, or JSON that is not an object
+ * (`null`, a bare string), is an empty payload — never a throw. */
+function parseHookInput(raw) {
+    try {
+        const parsed = JSON.parse(raw);
+        return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? parsed : {};
+    }
+    catch {
+        return {};
+    }
 }
 /** Wires runCli onto the process: argv in, report to stdout, gate to the
  * exit code. All output goes to stdout — the report is the product, and
