@@ -1,0 +1,50 @@
+{
+  "name": "nocetta",
+  "version": "0.0.4",
+  "apiVersion": "reasonix.io/plugin/v2",
+  "description": "Anchored, self-staling memory for coding agents: capture decisions, recall them by the files you touch, and see which earn their keep.",
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "command": "node \"${REASONIX_PLUGIN_ROOT}/dist/cli/cli.js\" hook user-prompt-submit",
+        "shell": "bash",
+        "description": "nocetta push-recall: at most one strong, current memory as dismissible context"
+      }
+    ],
+    "PostToolUse": [
+      {
+        "command": "node \"${REASONIX_PLUGIN_ROOT}/dist/cli/cli.js\" hook post-tool-use",
+        "shell": "bash",
+        "match": "edit_file|write_file|multi_edit|bash",
+        "description": "nocetta concept recall + touch log for edits and commands"
+      }
+    ],
+    "PreCompact": [
+      {
+        "command": "node \"${REASONIX_PLUGIN_ROOT}/dist/cli/cli.js\" hook pre-compact",
+        "shell": "bash",
+        "description": "nocetta: reset the per-session push-recall dedup window at compaction"
+      }
+    ],
+    "Stop": [
+      {
+        "command": "node \"${REASONIX_PLUGIN_ROOT}/dist/cli/cli.js\" hook stop",
+        "shell": "bash",
+        "description": "nocetta citation: credit surfaced memories whose anchored file this turn edited"
+      }
+    ],
+    "SubagentStop": [
+      {
+        "command": "node \"${REASONIX_PLUGIN_ROOT}/dist/cli/cli.js\" hook stop",
+        "shell": "bash",
+        "description": "nocetta citation, subagent context (Reasonix CLI does not deliver this event yet)"
+      }
+    ]
+  },
+  "mcpServers": {
+    "nocetta": {
+      "command": "node",
+      "args": ["${REASONIX_PLUGIN_ROOT}/dist/mcp/server.js"]
+    }
+  }
+}

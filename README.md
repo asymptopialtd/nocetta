@@ -29,7 +29,7 @@ the files alone, with no database and no runtime.
 
 ## Getting started
 
-MIT (`LICENSE`; contributions per `CLA.md`). Three ways in.
+MIT (`LICENSE`; contributions per `CLA.md`). Four ways in.
 
 **On Claude Code — the plugin.** The repo is also a Claude Code plugin: one install bundles
 the MCP server and the hooks, no `settings.json` editing:
@@ -210,6 +210,33 @@ The plugin wires all of this automatically (`hooks/hooks.json`). Standalone, add
   search surfaced, whose anchored file the same context then edited, earns one `ack`.
 - **`NOCETTA_PUSH_OFF=1`** disables every pushing hook (fail-open no-op), keeping the
   citation-only Stop hook.
+
+### Reasonix
+
+The repo is also a native Reasonix plugin (`reasonix-plugin.json`, Manifest v2) over the
+same dist — the hooks read Reasonix's camelCase payloads via a rename adapter in the CLI,
+so both hosts share every behavior above. Install:
+
+```
+reasonix plugin install asymptopialtd/nocetta --yes     # or a local checkout with --link
+reasonix plugin doctor nocetta
+```
+
+Wired: `UserPromptSubmit` push-recall, `PostToolUse` concept recall (matchers in Reasonix
+tool vocabulary: `edit_file|write_file|multi_edit|bash`), `PreCompact` dedup reset, `Stop`
+citation, and the MCP server (declared inline — no `.mcp.json`). Differences from Claude
+Code, all host-side:
+
+- `SubagentStop` is declared but Reasonix CLI (checked at 2.56.0) does not yet deliver it
+  for `task` delegation, so subagent-scoped citation is best-effort; the main turn's Stop
+  attributes everything the main agent did.
+- There is no `SubagentStart`, so the subagent-brief pair (`pre-tool-use` +
+  `subagent-start`) is Claude-only.
+- Reasonix documents hook context injection (`additionalContext`) only for `SessionStart`;
+  whether pushes at `UserPromptSubmit`/`PostToolUse` reach the model depends on the host
+  version. Citation and the value ledger are unaffected either way.
+- MCP servers launch from GUI contexts with a minimal PATH; if `command: "node"` fails
+  there, point it at an absolute node path.
 
 ### CI
 

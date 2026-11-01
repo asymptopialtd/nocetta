@@ -28,6 +28,7 @@ import type {
   UserPromptSubmitHookInput,
 } from "../recall/index.js";
 import { filenameFor } from "../store/store.js";
+import { normalizeHookPayload } from "./hook-input.js";
 import { isCurrent } from "../store/index-file.js";
 import type { StoreIssue } from "../store/store.js";
 import type { MemoryNode } from "../store/types.js";
@@ -69,6 +70,9 @@ usage:
   nocetta hook pre-tool-use [--root]         Claude Code PreToolUse hook (Agent only): record which files the subagent's brief names — injects nothing
   nocetta hook subagent-start [--root]       Claude Code SubagentStart hook: push concept-linked memories for the files the subagent's brief named
                                               (NOCETTA_HOOK_DEBUG=1 captures every hook's raw stdin to .nocetta/hook-debug.jsonl)
+
+  Every hook accepts Claude Code's stdin shape natively and Reasonix's
+  (camelCase event/sessionId/toolName/toolArgs) via a rename adapter.
 
 --strict makes check exit 1 when anything needs attention (dirty, conflicts,
 duplicates, or issues); without it only an unreadable store fails — drift is
@@ -327,8 +331,10 @@ function renderLedger(ledger: Ledger, eventCount: number): string {
 }
 
 /**
- * The hook door: a Claude Code hook calls `nocetta hook <event>` and hands the
- * event JSON on stdin. stop, pre-compact and pre-tool-use are side-effects on
+ * The hook door: a host hook calls `nocetta hook <event>` and hands the
+ * event JSON on stdin — Claude Code's snake_case shape natively, Reasonix's
+ * camelCase shape renamed into it by normalizeHookPayload. stop, pre-compact
+ * and pre-tool-use are side-effects on
  * the recall log (citation, marker, brief — a hook that fires every turn adds
  * no noise); the
  * pushing hooks (user-prompt-submit, post-tool-use, subagent-start) print an
@@ -344,7 +350,7 @@ function hookCommand(root: string, sub: string | null): CliResult {
   // Opt-in capture of the raw payload for every hook (NOCETTA_HOOK_DEBUG=1):
   // some events' stdin schemas are unverified, and this is how they get settled.
   if (/^(1|on|true)$/i.test(process.env.NOCETTA_HOOK_DEBUG ?? "")) appendHookDebug(root, sub, raw);
-  const input = parseHookInput(raw);
+  const input = normalizeHookPayload(parseHookInput(raw));
 
   if (sub === "stop" || sub === "pre-compact" || sub === "pre-tool-use") {
     // Side-effect only, empty stdout. pre-compact drops a marker that resets
