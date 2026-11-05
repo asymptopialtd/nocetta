@@ -140,4 +140,36 @@ describe("parent-launched MCP server routes per write (Seam 5)", () => {
     expect(res.isError).toBe(true);
     expect(res.text).toMatch(/ambiguous|NOCETTA_ROOT/);
   });
+
+  it("an unanchored write with several project roots routes by an explicit project name", async () => {
+    advertisedRoots = [gameA, gameB];
+    const res = await callTool("memory_remember", { body: "game-b keeps saves local", kind: "value", project: "game-b" });
+    expect(res.isError).toBe(false);
+    const { id } = JSON.parse(res.text) as { id: string };
+    expect(open(gameB).nodes().map((n) => n.id)).toContain(id);
+    expect(open(gameA).nodes()).toHaveLength(0);
+  });
+
+  it("worklist and keyword search run against the named project when several roots are advertised", async () => {
+    advertisedRoots = [gameA, gameB];
+    await callTool("memory_remember", { body: "foo returns one", kind: "claim", artifact_path: "src/foo.ts", symbol_name: "foo", project: "game-a" });
+    expect((await callTool("memory_worklist")).isError).toBe(true);
+    const worklist = await callTool("memory_worklist", { project: "game-a" });
+    expect(worklist.isError).toBe(false);
+    const found = await callTool("memory_search", { keyword: "foo returns one", project: "game-a" });
+    expect(found.isError).toBe(false);
+    expect(found.text).toContain("foo returns one");
+  });
+
+  it("supersede and repair locate the node's project by its id, with no project argument", async () => {
+    advertisedRoots = [gameA, gameB];
+    const made = await callTool("memory_remember", { body: "bar returns one", kind: "claim", artifact_path: "game-b/src/bar.ts", symbol_name: "bar" });
+    const { id } = JSON.parse(made.text) as { id: string };
+    const sup = await callTool("memory_supersede", { old_id: id, body: "bar returns the number one" });
+    expect(sup.isError).toBe(false);
+    const { tip } = JSON.parse(sup.text) as { tip: string };
+    const retired = await callTool("memory_repair", { node_id: tip, action: "retire", reason: "bar was removed" });
+    expect(retired.isError).toBe(false);
+    expect(open(gameA).nodes()).toHaveLength(0);
+  });
 });

@@ -29,7 +29,13 @@ export interface StoreRouterOptions {
  *   (resolveRootFromArtifact), and record the path relative to that store;
  * - unanchored / default (no path hint): the client's advertised roots — one
  *   root wins, several collapse to the single `.git`/`.nocetta` one or else
- *   refuse as ambiguous; no roots capability falls back to discovery from base.
+ *   refuse as ambiguous; no roots capability falls back to discovery from base;
+ * - node-id tools (supersede, repair): when the roots are ambiguous, the one
+ *   project store that holds the id — the id names its project like a path does;
+ * - an explicit `project` hint on the call (resolveProject) → that project's
+ *   root, which is also the base its relative paths resolve against. This is
+ *   the per-call answer to "ambiguous": a multi-folder workspace names the
+ *   project on the call instead of pinning every workspace with NOCETTA_ROOT.
  *
  * Every resolved root passes the bare-multi-repo-parent guard before use, so a
  * write can never silently fragment memory into `<parent>/.nocetta`.
@@ -53,22 +59,44 @@ export declare class StoreRouter {
     private guard;
     /** The facade for an anchored write/read, resolved from the artifact it names
      * and with the artifactPath rewritten relative to the resolved store. */
-    forArtifact(artifactPath: string): {
+    forArtifact(artifactPath: string, project?: string): {
         nc: Nocetta;
         artifactPath: string;
     };
     /** The facade for a files_in_play read: routed by the first path (anchors in
      * other projects' stores wouldn't match anyway), with every path rewritten
      * relative to that store so the reverse index can match them. */
-    forFiles(files: string[]): {
+    forFiles(files: string[], project?: string): {
         nc: Nocetta;
         files: string[];
     };
     /** The facade for an unanchored write or any path-less tool (keyword search,
-     * worklist, supersede, repair, as_of). */
-    forDefault(): Promise<{
+     * worklist, as_of). `project` is a root already resolved by resolveProject. */
+    forDefault(project?: string): Promise<{
         nc: Nocetta;
     }>;
+    /**
+     * The facade for a call about one existing node (supersede, repair). The id
+     * locates its project the way an artifact path does: when the workspace
+     * roots are ambiguous, the single project store holding that id wins. No
+     * holder, or several, falls through to the default route and its refusal.
+     */
+    forNode(nodeId: string, project?: string): Promise<{
+        nc: Nocetta;
+    }>;
+    /**
+     * Resolve a call's explicit `project` hint to a store root: the name of an
+     * advertised workspace root (its folder name, e.g. "adaptive-learning"), or
+     * a path — absolute or relative to base — inside the project, walked up the
+     * same way as any other discovery. A hint that names nothing is refused with
+     * the candidates rather than guessed (a typo must not plant a store). Under
+     * NOCETTA_ROOT the hint must agree with the pinned root: silently writing
+     * somewhere other than the project the call named is the bug class this
+     * router exists to prevent.
+     */
+    resolveProject(hint: string): Promise<string>;
+    /** The client's advertised roots; empty when it declines or lacks the capability. */
+    private clientRoots;
     private resolveDefaultRoot;
 }
 /** A `listRoots` closure over an MCP server: returns the client's advertised

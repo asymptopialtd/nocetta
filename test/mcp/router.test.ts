@@ -101,6 +101,88 @@ describe("StoreRouter — unanchored (client roots)", () => {
   });
 });
 
+describe("StoreRouter — explicit project hint", () => {
+  it("resolves an advertised root by its folder name, and that root wins the default route", async () => {
+    const a = mkRepo("game-a");
+    const b = mkRepo("game-b");
+    const router = new StoreRouter({ base: parent, openStore: stubOpen, listRoots: async () => [a, b] });
+    const root = await router.resolveProject("game-b");
+    expect(root).toBe(b);
+    expect((await router.forDefault(root)).nc.repoRoot).toBe(b);
+  });
+
+  it("resolves a path inside the project by walking up to its root", async () => {
+    const a = mkRepo("game-a");
+    const router = new StoreRouter({ base: parent, openStore: stubOpen, listRoots: async () => [] });
+    expect(await router.resolveProject("game-a/src")).toBe(a);
+  });
+
+  it("makes the project the base for relative artifact and files paths", async () => {
+    const a = mkRepo("game-a");
+    const b = mkRepo("game-b");
+    const router = new StoreRouter({ base: parent, openStore: stubOpen, listRoots: async () => [a, b] });
+    const root = await router.resolveProject("game-a");
+    const anchored = router.forArtifact("src/a.ts", root);
+    expect(anchored.nc.repoRoot).toBe(a);
+    expect(anchored.artifactPath).toBe("src/a.ts");
+    const files = router.forFiles(["src/a.ts"], root);
+    expect(files.nc.repoRoot).toBe(a);
+    expect(files.files).toEqual(["src/a.ts"]);
+  });
+
+  it("refuses a hint that names nothing, listing the workspace roots", async () => {
+    const a = mkRepo("game-a");
+    const b = mkRepo("game-b");
+    const router = new StoreRouter({ base: parent, openStore: stubOpen, listRoots: async () => [a, b] });
+    await expect(router.resolveProject("gmae-a")).rejects.toThrow(/"game-a", "game-b"/);
+  });
+
+  it("refuses a hint that disagrees with NOCETTA_ROOT rather than writing elsewhere", async () => {
+    const a = mkRepo("game-a");
+    const b = mkRepo("game-b");
+    const router = new StoreRouter({ base: parent, override: a, openStore: stubOpen, listRoots: async () => [a, b] });
+    expect(await router.resolveProject("game-a")).toBe(a);
+    await expect(router.resolveProject("game-b")).rejects.toThrow(/NOCETTA_ROOT pins/);
+  });
+
+  it("the ambiguity refusal names the candidate projects and the project argument", async () => {
+    const a = mkRepo("game-a");
+    const b = mkRepo("game-b");
+    const router = new StoreRouter({ base: parent, openStore: stubOpen, listRoots: async () => [a, b] });
+    await expect(router.forDefault()).rejects.toThrow(/"game-a", "game-b".*Pass project/s);
+  });
+});
+
+describe("StoreRouter — node-id routing", () => {
+  /** A stub facade whose store holds the given ids. */
+  function stubWithIds(ids: Record<string, string[]>) {
+    return (root: string): Nocetta => {
+      opened.push(root);
+      const held = Object.entries(ids).find(([name]) => root.endsWith(name))?.[1] ?? [];
+      return { repoRoot: root, nodes: () => held.map((id) => ({ id })) } as unknown as Nocetta;
+    };
+  }
+
+  it("routes to the one project store that holds the id when the roots are ambiguous", async () => {
+    const a = mkRepo("game-a");
+    const b = mkRepo("game-b");
+    const router = new StoreRouter({
+      base: parent,
+      openStore: stubWithIds({ "game-a": ["aaa"], "game-b": ["bbb"] }),
+      listRoots: async () => [a, b],
+    });
+    expect((await router.forNode("bbb")).nc.repoRoot).toBe(b);
+    expect((await router.forNode("aaa")).nc.repoRoot).toBe(a);
+  });
+
+  it("falls through to the ambiguity refusal when no store holds the id", async () => {
+    const a = mkRepo("game-a");
+    const b = mkRepo("game-b");
+    const router = new StoreRouter({ base: parent, openStore: stubWithIds({}), listRoots: async () => [a, b] });
+    await expect(router.forNode("zzz")).rejects.toThrow(/ambiguous/);
+  });
+});
+
 describe("StoreRouter — override bypasses everything", () => {
   it("forces the override root for anchored, files, and default — path and guard untouched", async () => {
     mkRepo("game-a");

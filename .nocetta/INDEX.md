@@ -32,6 +32,7 @@
 - Per-turn push-recall must be cooperative, never nagging or forcing: default to silence, inject only as dismissible background, never as an instruction. — value, global, unanchored (9e1f9c31)
 - Nocetta is an anchored, bitemporal, DAG memory system for coding agents — a spike that — lore-fact, global, README.md#Nocetta (b1dd6faa)
 - The Stop hook attributes citation structurally (surfaced ∩ edited-its-anchored-file), never by text; citation-only, never injects. — claim, global, src/recall/stop-hook.ts › function runStopHook (b894b51d)
+- Multi-root workspaces route path-less calls by a per-call `project` arg, and node-id tools by which store holds the id — not NOCETTA_ROOT — claim, global, src/mcp/router.ts › class StoreRouter › method resolveProject (ba05ec01)
 - Citation (rung 2) rides used_ids folded into memory_search (ack-on-next-search), never a 7th tool. — value, global, unanchored (bccc006f)
 - Onboarding an existing project is a once-per-project MCP prompt (`onboard`), off the six-tool cap — not server instructions, a CLI, or a seventh tool. — value, global, src/mcp/onboard.ts › const ONBOARD_PROMPT (c23fa5a4)
 - The recall value ledger is a surfaced×complement 2×2 (working/redundant/dormant/prunable); never-surfaced alone never means delete. — value, global, unanchored (c3cc3128)

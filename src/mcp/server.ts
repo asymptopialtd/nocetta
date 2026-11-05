@@ -5,6 +5,7 @@ import { realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { z } from "zod";
 import type { Nocetta } from "../facade/open.js";
 import { INSTRUCTIONS } from "./instructions.js";
 import { ONBOARD_PROMPT } from "./onboard.js";
@@ -45,7 +46,10 @@ export function createNocettaServer(config: string | { base?: string; override?:
       ? new StoreRouter({ override: config })
       : new StoreRouter({ ...config, listRoots: clientRootsFrom(server.server) });
   for (const tool of TOOLS) {
-    server.registerTool(tool.name, { description: tool.description, inputSchema: tool.inputSchema }, async (args) => {
+    // `project` is routing, not tool input: every tool accepts it, routeCall
+    // consumes it, and the tool's own parse strips it — tools stay pure.
+    const inputSchema = { ...tool.inputSchema, project: PROJECT };
+    server.registerTool(tool.name, { description: tool.description, inputSchema }, async (args) => {
       const { nc, args: routedArgs } = await routeCall(router, tool, args);
       return { content: [{ type: "text", text: tool.run(nc, routedArgs) }] };
     });
@@ -62,6 +66,15 @@ export function createNocettaServer(config: string | { base?: string; override?:
   return server;
 }
 
+/** The per-call project hint, for a workspace with several project folders. */
+const PROJECT = z
+  .string()
+  .min(1)
+  .optional()
+  .describe(
+    'Which project this call is for, only when the workspace has several project folders and nocetta reports the project is ambiguous: a workspace root\'s folder name (e.g. "my-app") or a path inside the project. Relative paths in the other arguments then resolve against that project',
+  );
+
 /**
  * Pick the facade this call writes/reads against, and normalize the paths in
  * its args to that store's root. Routing is per tool: an anchored write or a
@@ -75,18 +88,27 @@ async function routeCall(
   rawArgs: unknown,
 ): Promise<{ nc: Nocetta; args: unknown }> {
   const args = (rawArgs ?? {}) as Record<string, unknown>;
+  const project = typeof args.project === "string" ? await router.resolveProject(args.project) : undefined;
 
   if (tool.name === "memory_remember" && typeof args.artifact_path === "string" && args.artifact_path.length > 0) {
-    const { nc, artifactPath } = router.forArtifact(args.artifact_path);
+    const { nc, artifactPath } = router.forArtifact(args.artifact_path, project);
     return { nc, args: { ...args, artifact_path: artifactPath } };
   }
 
   if (tool.name === "memory_search" && Array.isArray(args.files_in_play) && args.files_in_play.length > 0) {
-    const { nc, files } = router.forFiles(args.files_in_play as string[]);
+    const { nc, files } = router.forFiles(args.files_in_play as string[], project);
     return { nc, args: { ...args, files_in_play: files } };
   }
 
-  const { nc } = await router.forDefault();
+  // A call about one existing node is located by its id (router.forNode).
+  const nodeId =
+    tool.name === "memory_supersede" ? args.old_id : tool.name === "memory_repair" ? args.node_id : undefined;
+  if (typeof nodeId === "string" && nodeId.length > 0) {
+    const { nc } = await router.forNode(nodeId, project);
+    return { nc, args };
+  }
+
+  const { nc } = await router.forDefault(project);
   return { nc, args };
 }
 
