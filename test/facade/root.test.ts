@@ -118,6 +118,18 @@ describe("isBareMultiRepoParent", () => {
     expect(isBareMultiRepoParent(repo)).toBe(false);
   });
 
+  it("stays true when a stray .nocetta/ was already planted at the parent", () => {
+    mkdirSync(join(repo, "game-a", ".git"), { recursive: true });
+    mkdirSync(join(repo, ".nocetta", "memory"), { recursive: true });
+    expect(isBareMultiRepoParent(repo)).toBe(true);
+  });
+
+  it("is false for a non-git store with no child projects", () => {
+    mkdirSync(join(repo, ".nocetta"), { recursive: true });
+    mkdirSync(join(repo, "notes"), { recursive: true });
+    expect(isBareMultiRepoParent(repo)).toBe(false);
+  });
+
   it("is false for a plain directory with no child projects", () => {
     mkdirSync(join(repo, "notes"), { recursive: true });
     mkdirSync(join(repo, "assets"), { recursive: true });

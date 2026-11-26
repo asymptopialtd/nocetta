@@ -44,7 +44,7 @@ export declare function resolveRootFromArtifact(base: string, artifactPath: stri
 };
 /**
  * The guard that would have caught the original bug: true when `dir` is a bare
- * directory — neither a `.nocetta/` store nor a `.git/` repo — that nonetheless
+ * directory — not a `.git/` repo, whether or not a stray `.nocetta/` sits in it — that nonetheless
  * holds one or more child projects (an immediate subdirectory with `.git/` or
  * `.nocetta/`). Writing a store HERE fragments memory away from every child
  * project, so resolution that lands on such a directory must refuse rather than

@@ -63,14 +63,18 @@ export function resolveRootFromArtifact(base: string, artifactPath: string): { r
 
 /**
  * The guard that would have caught the original bug: true when `dir` is a bare
- * directory — neither a `.nocetta/` store nor a `.git/` repo — that nonetheless
+ * directory — not a `.git/` repo, whether or not a stray `.nocetta/` sits in it — that nonetheless
  * holds one or more child projects (an immediate subdirectory with `.git/` or
  * `.nocetta/`). Writing a store HERE fragments memory away from every child
  * project, so resolution that lands on such a directory must refuse rather than
  * silently create `<parent>/.nocetta`.
  */
 export function isBareMultiRepoParent(dir: string): boolean {
-  if (existsSync(join(dir, STORE_MARKER)) || existsSync(join(dir, GIT_MARKER))) return false;
+  // Only a repo of its own exempts the directory. A `.nocetta/` alone does not:
+  // a store already planted at a multi-repo parent (before this guard existed,
+  // or by an older build) would otherwise exempt itself and keep absorbing
+  // writes meant for the child projects.
+  if (existsSync(join(dir, GIT_MARKER))) return false;
   let entries: string[];
   try {
     entries = readdirSync(dir);
