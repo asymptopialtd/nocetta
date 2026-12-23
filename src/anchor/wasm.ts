@@ -1,5 +1,5 @@
 import { createRequire } from "node:module";
-import { Language, Parser } from "web-tree-sitter";
+import { Language, Parser, type Node } from "web-tree-sitter";
 
 const require = createRequire(import.meta.url);
 
@@ -35,4 +35,21 @@ export async function loadWasmLanguage(packagePath: string): Promise<Language> {
   parser.setLanguage(language);
   parser.delete();
   return language;
+}
+
+/**
+ * Parse `source`, hand the root node to `read`, and free the tree. A tree lives
+ * in the wasm heap, which the JS garbage collector never reclaims: without the
+ * `delete()`, every parse leaks until the heap hits its 2 GB cap and the runtime
+ * aborts for good. `read` must return plain data, never a `Node` — nodes are
+ * dangling once the tree is freed. Null when the parser yields no tree.
+ */
+export function withTree<T>(parser: Parser, source: string, read: (root: Node) => T): T | null {
+  const tree = parser.parse(source);
+  if (!tree) return null;
+  try {
+    return read(tree.rootNode);
+  } finally {
+    tree.delete();
+  }
 }

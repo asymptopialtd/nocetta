@@ -1,6 +1,6 @@
 import { Parser } from "web-tree-sitter";
 import { SEP, hashOf, normalizedSymbolText } from "./symbol-hash.js";
-import { loadWasmLanguage } from "./wasm.js";
+import { loadWasmLanguage, withTree } from "./wasm.js";
 /**
  * Python parser backend: `web-tree-sitter` (WASM), the same portable path the
  * TypeScript/JavaScript grammars ride — the grammar ships a prebuilt
@@ -41,9 +41,9 @@ function constNameOf(exprStmt) {
  * exactly, so a `.py` anchor reads like any other.
  */
 export function extractPythonSymbols(filePath, source) {
-    const tree = parser.parse(source);
-    if (!tree)
-        return [];
+    return withTree(parser, source, (root) => collectPythonSymbols(filePath, source, root)) ?? [];
+}
+function collectPythonSymbols(filePath, source, root) {
     const symbols = [];
     function addSymbol(node, segments, kind, name) {
         symbols.push({
@@ -108,7 +108,7 @@ export function extractPythonSymbols(filePath, source) {
                 return;
         }
     }
-    for (const child of tree.rootNode.namedChildren)
+    for (const child of root.namedChildren)
         if (child)
             visit(child, []);
     return symbols;

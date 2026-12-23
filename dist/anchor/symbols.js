@@ -3,7 +3,7 @@ import { extractGdscriptSymbols } from "./symbols-gdscript.js";
 import { extractGoSymbols } from "./symbols-go.js";
 import { extractPythonSymbols } from "./symbols-python.js";
 import { SEP, hashOf, normalizedSymbolText } from "./symbol-hash.js";
-import { loadWasmLanguage } from "./wasm.js";
+import { loadWasmLanguage, withTree } from "./wasm.js";
 /**
  * Parser backend: `web-tree-sitter` (WASM) for TypeScript/JavaScript. No
  * native build for the TS grammar — one portable grammar runs everywhere
@@ -38,9 +38,9 @@ function nameOf(node) {
  * extraction in this spike.
  */
 function extractTsSymbols(filePath, source) {
-    const tree = parser.parse(source);
-    if (!tree)
-        return [];
+    return withTree(parser, source, (root) => collectTsSymbols(filePath, source, root)) ?? [];
+}
+function collectTsSymbols(filePath, source, root) {
     const symbols = [];
     function addSymbol(node, segments, kind, name) {
         symbols.push({
@@ -109,7 +109,7 @@ function extractTsSymbols(filePath, source) {
                 return;
         }
     }
-    for (const child of tree.rootNode.namedChildren)
+    for (const child of root.namedChildren)
         if (child)
             visit(child, []);
     return symbols;

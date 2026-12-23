@@ -1,6 +1,6 @@
 import { Parser } from "web-tree-sitter";
 import { SEP, hashOf, normalizedSymbolText } from "./symbol-hash.js";
-import { loadWasmLanguage } from "./wasm.js";
+import { loadWasmLanguage, withTree } from "./wasm.js";
 /**
  * Go parser backend: `web-tree-sitter` (WASM), the same portable path the
  * TypeScript/JavaScript grammars ride — the grammar ships a prebuilt
@@ -40,9 +40,9 @@ function receiverTypeName(method) {
  * share the SEP-joined format, so a `.go` anchor relocates like any other.
  */
 export function extractGoSymbols(filePath, source) {
-    const tree = parser.parse(source);
-    if (!tree)
-        return [];
+    return withTree(parser, source, (root) => collectGoSymbols(filePath, source, root)) ?? [];
+}
+function collectGoSymbols(filePath, source, root) {
     const symbols = [];
     function addSymbol(node, segments, kind, name) {
         symbols.push({
@@ -56,7 +56,7 @@ export function extractGoSymbols(filePath, source) {
             endPosition: node.endPosition,
         });
     }
-    for (const node of tree.rootNode.namedChildren) {
+    for (const node of root.namedChildren) {
         if (!node)
             continue;
         switch (node.type) {

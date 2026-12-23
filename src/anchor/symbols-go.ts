@@ -1,7 +1,7 @@
 import { Parser, type Node } from "web-tree-sitter";
 import { SEP, hashOf, normalizedSymbolText } from "./symbol-hash.js";
 import type { SymbolInfo, SymbolKind } from "./types.js";
-import { loadWasmLanguage } from "./wasm.js";
+import { loadWasmLanguage, withTree } from "./wasm.js";
 
 /**
  * Go parser backend: `web-tree-sitter` (WASM), the same portable path the
@@ -44,8 +44,10 @@ function receiverTypeName(method: Node): string | null {
  * share the SEP-joined format, so a `.go` anchor relocates like any other.
  */
 export function extractGoSymbols(filePath: string, source: string): SymbolInfo[] {
-  const tree = parser.parse(source);
-  if (!tree) return [];
+  return withTree(parser, source, (root) => collectGoSymbols(filePath, source, root)) ?? [];
+}
+
+function collectGoSymbols(filePath: string, source: string, root: Node): SymbolInfo[] {
   const symbols: SymbolInfo[] = [];
 
   function addSymbol(node: Node, segments: string[], kind: SymbolKind, name: string): void {
@@ -61,7 +63,7 @@ export function extractGoSymbols(filePath: string, source: string): SymbolInfo[]
     });
   }
 
-  for (const node of tree.rootNode.namedChildren) {
+  for (const node of root.namedChildren) {
     if (!node) continue;
     switch (node.type) {
       case "function_declaration": {

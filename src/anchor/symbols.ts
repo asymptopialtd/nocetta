@@ -5,7 +5,7 @@ import { extractPythonSymbols } from "./symbols-python.js";
 import { SEP, hashOf, normalizedSymbolText } from "./symbol-hash.js";
 import type { SymbolInfo, SymbolKind } from "./types.js";
 import type { SymbolLocator } from "./locator.js";
-import { loadWasmLanguage } from "./wasm.js";
+import { loadWasmLanguage, withTree } from "./wasm.js";
 
 /**
  * Parser backend: `web-tree-sitter` (WASM) for TypeScript/JavaScript. No
@@ -43,8 +43,10 @@ function nameOf(node: Node): string | null {
  * extraction in this spike.
  */
 function extractTsSymbols(filePath: string, source: string): SymbolInfo[] {
-  const tree = parser.parse(source);
-  if (!tree) return [];
+  return withTree(parser, source, (root) => collectTsSymbols(filePath, source, root)) ?? [];
+}
+
+function collectTsSymbols(filePath: string, source: string, root: Node): SymbolInfo[] {
   const symbols: SymbolInfo[] = [];
 
   function addSymbol(node: Node, segments: string[], kind: SymbolKind, name: string): void {
@@ -110,7 +112,7 @@ function extractTsSymbols(filePath: string, source: string): SymbolInfo[] {
     }
   }
 
-  for (const child of tree.rootNode.namedChildren) if (child) visit(child, []);
+  for (const child of root.namedChildren) if (child) visit(child, []);
   return symbols;
 }
 
